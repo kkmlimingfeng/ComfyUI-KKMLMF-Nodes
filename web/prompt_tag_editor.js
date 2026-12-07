@@ -78,8 +78,8 @@ const STYLE = `
 .pte-status { font-size:11px; opacity:.6; margin-top:5px; min-height:14px; }
 .pte-hint { font-size:11px; opacity:.5; margin-top:3px; }
 /* ---- fold / collapse ---- */
-.pte-fold { flex:none; width:16px; background:none; border:none; cursor:pointer;
-  color:var(--fg-color,#ccc); padding:0; font-size:11px; line-height:1; text-align:center; }
+.pte-fold { flex:none; width:20px; background:none; border:none; cursor:pointer;
+  color:var(--fg-color,#ccc); padding:0; font-size:15px; line-height:1; text-align:center; }
 .pte-fold:hover { filter:brightness(1.4); }
 .pte-root.pte-f-prompt .pte-textarea,
 .pte-root.pte-f-prompt .pte-suggest { display:none; }
@@ -97,7 +97,44 @@ const STYLE = `
   cursor:pointer; font-size:12px; min-height:20px; user-select:none; }
 .pte-group-chip:hover { filter:brightness(1.25); }
 .pte-group-chip.pte-off { opacity:.45; text-decoration:line-through; }
+.pte-group-chip.pte-off:hover { text-decoration:none; }
 .pte-group-chip .pte-g-count { opacity:.5; font-size:10px; font-style:normal; }
+.pte-g-act { display:none; cursor:pointer; font-size:11px; opacity:.7; padding:0 1px; }
+.pte-group-chip:hover .pte-g-act { display:inline; }
+.pte-g-act:hover { opacity:1; }
+.pte-g-new { flex:none; display:inline-flex; align-items:center; min-height:20px; padding:1px 8px;
+  background:var(--comfy-input-bg,#333); color:var(--input-text,#ddd);
+  border:1px solid var(--border-color,#555); border-radius:4px;
+  cursor:pointer; font-size:12px; user-select:none; }
+.pte-g-new:hover { filter:brightness(1.25); }
+/* group editor dialog */
+.pte-gd-overlay { position:fixed; inset:0; background:#000a; z-index:10003;
+  display:flex; align-items:center; justify-content:center; }
+.pte-gd-dialog { width:420px; max-width:92vw; max-height:70vh; display:flex; flex-direction:column;
+  background:var(--comfy-input-bg,#202020); color:var(--input-text,#ddd);
+  border:1px solid var(--border-color,#666); border-radius:8px; box-shadow:0 8px 24px #000c; }
+.pte-gd-title { padding:10px 12px; font-weight:600;
+  border-bottom:1px solid var(--border-color,#555); }
+.pte-gd-name { margin:10px 12px 4px; box-sizing:border-box; width:calc(100% - 24px);
+  background:var(--comfy-input-bg,#151515); color:var(--input-text,#ddd);
+  border:1px solid var(--border-color,#555); border-radius:4px; padding:5px 8px; outline:none; }
+.pte-gd-hint { padding:0 12px 4px; font-size:11px; opacity:.5; }
+.pte-gd-list { flex:1; overflow-y:auto; padding:6px 12px; display:flex; flex-wrap:wrap;
+  gap:5px; align-content:flex-start; min-height:80px; }
+.pte-gd-tag { display:inline-flex; padding:2px 8px; border-radius:4px; cursor:pointer;
+  font-size:12px; border:1px solid var(--border-color,#666);
+  background:var(--comfy-input-bg,#303030); user-select:none;
+  max-width:100%; overflow-wrap:anywhere; }
+.pte-gd-tag:hover { filter:brightness(1.25); }
+.pte-gd-tag.on { background:#4a9eff33; border-color:#4a9eff; }
+.pte-gd-tag.pte-dis { opacity:.45; text-decoration:line-through; }
+.pte-gd-foot { display:flex; gap:6px; align-items:center; padding:8px 12px;
+  border-top:1px solid var(--border-color,#555); }
+.pte-gd-foot button { background:var(--comfy-input-bg,#333); color:var(--input-text,#ddd);
+  border:1px solid var(--border-color,#555); border-radius:4px; cursor:pointer; padding:3px 10px; }
+.pte-gd-foot button:hover { filter:brightness(1.25); }
+.pte-gd-foot .pte-gd-del { color:#e05252; margin-right:auto; }
+.pte-gd-foot .pte-gd-del:hover { filter:none; background:#e0525222; }
 .pte-pop input.pte-pop-group { width:110px; }
 /* ---- file path picker (Load Image From Path) ---- */
 .pte-fp-root { width:100%; height:100%; box-sizing:border-box; }
@@ -904,10 +941,108 @@ function build(node, opts = {}) {
   state.effDisabled = effDisabled;
   const activeTags = () => state.tags.filter(t => !effDisabled(t));
 
+  // Group editor dialog: pick a name and the member tags in one place.
+  // oldName === "" creates a group; otherwise it renames / edits members and
+  // offers a delete button.
+  const openGroupDialog = (oldName) => {
+    if (node.__pteGD) return; // one dialog at a time
+    const overlay = document.createElement("div");
+    overlay.className = "pte-gd-overlay";
+    overlay.innerHTML = `
+      <div class="pte-gd-dialog">
+        <div class="pte-gd-title">${oldName ? "编辑分组" : "新建分组"}</div>
+        <input class="pte-gd-name" type="text" placeholder="分组名">
+        <div class="pte-gd-hint">单击标签加入 / 移出该组</div>
+        <div class="pte-gd-list"></div>
+        <div class="pte-gd-foot">
+          ${oldName ? `<button class="pte-gd-del" type="button">删除分组</button>` : `<span style="flex:1"></span>`}
+          <button class="pte-gd-cancel" type="button">取消</button>
+          <button class="pte-gd-save" type="button">保存</button>
+        </div>
+      </div>`;
+    node.__pteGD = overlay;
+
+    const nameInput = overlay.querySelector(".pte-gd-name");
+    const list = overlay.querySelector(".pte-gd-list");
+    nameInput.value = oldName || "";
+
+    const selected = new Set(
+      state.tags.filter(t => t.group === oldName).map(t => t.id));
+    for (const t of state.tags) {
+      const chip = document.createElement("span");
+      const text = under() ? String(t.text || "").replace(/_/g, " ") : String(t.text || "");
+      chip.className = "pte-gd-tag" + (t.disabled ? " pte-dis" : "");
+      chip.textContent = text || "(空)";
+      if (selected.has(t.id)) chip.classList.add("on");
+      chip.addEventListener("click", () => {
+        if (selected.has(t.id)) selected.delete(t.id);
+        else selected.add(t.id);
+        chip.classList.toggle("on", selected.has(t.id));
+      });
+      list.appendChild(chip);
+    }
+
+    const close = () => {
+      document.removeEventListener("keydown", onKey, true);
+      overlay.remove();
+      delete node.__pteGD;
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.stopPropagation(); close(); }
+    };
+    document.addEventListener("keydown", onKey, true);
+    overlay.addEventListener("pointerdown", (e) => {
+      if (e.target === overlay) close();
+    });
+    overlay.querySelector(".pte-gd-cancel").addEventListener("click", close);
+    nameInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); overlay.querySelector(".pte-gd-save").click(); }
+    });
+
+    overlay.querySelector(".pte-gd-save").addEventListener("click", () => {
+      const name = nameInput.value.trim();
+      if (!name) { nameInput.focus(); return; }
+      for (const t of state.tags) {
+        if (selected.has(t.id)) t.group = name;
+        else if (t.group === oldName) t.group = "";
+      }
+      // Renaming keeps the group's hidden/shown state under the new name.
+      if (oldName && oldName !== name) {
+        const hidden = hiddenGroups();
+        if (hidden.delete(oldName)) hidden.add(name);
+        node.properties = node.properties || {};
+        node.properties.pte_hidden_groups = [...hidden];
+      }
+      close();
+      state.render();
+    });
+
+    const delBtn = overlay.querySelector(".pte-gd-del");
+    if (delBtn) delBtn.addEventListener("click", () => {
+      for (const t of state.tags) {
+        if (t.group === oldName) t.group = "";
+      }
+      const hidden = hiddenGroups();
+      hidden.delete(oldName);
+      node.properties = node.properties || {};
+      node.properties.pte_hidden_groups = [...hidden];
+      close();
+      state.render();
+    });
+
+    nameInput.focus();
+  };
+
   const renderGroups = () => {
     const row = state.groups;
     if (!row) return;
     row.replaceChildren();
+    const newBtn = document.createElement("span");
+    newBtn.className = "pte-g-new";
+    newBtn.textContent = "＋ 新建分组";
+    newBtn.title = "新建分组并选择成员标签";
+    newBtn.addEventListener("click", () => openGroupDialog(""));
+    row.appendChild(newBtn);
     const names = [...new Set(state.tags.map(t => t.group).filter(Boolean))];
     const hidden = hiddenGroups();
     for (const name of names) {
@@ -918,6 +1053,32 @@ function build(node, opts = {}) {
       cnt.className = "pte-g-count";
       cnt.textContent = String(state.tags.filter(t => t.group === name).length);
       chip.appendChild(cnt);
+      // Edit / delete, visible on hover. Nested buttons must not trigger the
+      // chip's own show/hide toggle.
+      const edit = document.createElement("span");
+      edit.className = "pte-g-act";
+      edit.textContent = "✎";
+      edit.title = "编辑分组（重命名 / 增删成员）";
+      edit.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openGroupDialog(name);
+      });
+      const del = document.createElement("span");
+      del.className = "pte-g-act";
+      del.textContent = "✕";
+      del.title = "删除分组（成员标签保留，仅移出分组）";
+      del.addEventListener("click", (e) => {
+        e.stopPropagation();
+        for (const t of state.tags) {
+          if (t.group === name) t.group = "";
+        }
+        const h = hiddenGroups();
+        h.delete(name);
+        node.properties = node.properties || {};
+        node.properties.pte_hidden_groups = [...h];
+        state.render();
+      });
+      chip.append(edit, del);
       chip.title = "点击显示 / 隐藏该组标签";
       chip.addEventListener("click", () => {
         const h = hiddenGroups();

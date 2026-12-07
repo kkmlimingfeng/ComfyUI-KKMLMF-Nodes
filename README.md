@@ -33,9 +33,12 @@ Built on the modern `comfy_api.latest` / `ComfyExtension` (V3) node API — requ
   and/or the Chinese `，` and `。` as well
 - **Fold sections**: the prompt box, the Tags box and the Translated box can
   each be collapsed via the ▸/▾ button in their label row (persisted)
-- **Tag groups**: set a group name in a tag's hover popup; a groups bar above
-  the Tags box lets you show/hide a whole group with one click. Hidden-group
-  tags behave like disabled ones; tags remain individually editable
+- **Tag groups**: "新建分组" button above the Tags box opens a dialog — name
+  the group and click the tags to include; a group chip shows the member count
+  and one click shows/hides the whole group. Hovering a chip reveals ✎ (rename
+  / add-remove members) and ✕ (ungroup, keeping the tags). Tags can also be
+  assigned via the group field in their hover popup; hidden groups act like
+  disabled tags and tags remain individually editable
 - 8 model-backed target languages: Chinese / Japanese / Korean / English /
   French / German / Spanish / Russian (loaded on demand, as before)
 - Lazy-loaded `Hy-MT2-1.8B-Q4_K_M` GGUF, full GPU offload (`n_gpu_layers=-1`), batched request with per-item fallback and translation cache
