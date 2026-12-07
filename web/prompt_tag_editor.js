@@ -10,7 +10,7 @@ const STYLE = `
 .pte-fixed { flex:none; }
 .pte-label { font-weight:600; margin:6px 0 3px; }
 .pte-row { display:flex; align-items:center; gap:6px; margin:6px 0 3px; }
-.pte-row .pte-label { margin:0; }
+.pte-row .pte-label { margin:0; white-space:nowrap; }
 /* Toggle buttons styled like tag chips: dim chip when off, yellow tag-style
    chip when on (saves a lot of space vs. checkbox + label). The native
    checkbox stays in the DOM for the JS wiring but is not rendered. */
@@ -2154,10 +2154,10 @@ function build(node, opts = {}) {
     state.applyDataset?.();
   };
 
-  // Wide enough for the toolbar row (label + two toggles + dataset select)
-  // on one line.
-  if (node.size && node.size[0] < 520) {
-    node.setSize?.([520, node.size[1]]);
+  // Wide enough for the toolbar row (label + three chip toggles + dataset
+  // select) on one line.
+  if (node.size && node.size[0] < 600) {
+    node.setSize?.([600, node.size[1]]);
   }
   requestAnimationFrame(() => fitNodeSize());
 }
