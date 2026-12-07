@@ -961,6 +961,7 @@ function build(node, opts = {}) {
         </div>
       </div>`;
     node.__pteGD = overlay;
+    document.body.appendChild(overlay);
 
     const nameInput = overlay.querySelector(".pte-gd-name");
     const list = overlay.querySelector(".pte-gd-list");
