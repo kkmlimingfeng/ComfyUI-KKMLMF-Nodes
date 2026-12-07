@@ -1251,114 +1251,113 @@ function build(node, opts = {}) {
   };
 
   // ---- surgical text edits (format off) ------------------------------------
-  // Disabling / enabling / deleting a tag, or hiding / showing a group, cuts
-  // the affected tag's as-typed slice (plus one separator) out of the prompt
-  // box — or puts it back — without reformatting the rest of the text.
-  // With format off the textarea is the source of truth, so this edits it in
-  // place instead of rewriting it canonically.
-  const SEPS = "[,，。．]";
-  // parsePrompt records each tag's as-typed slice so the exact chunk can be
-  // cut later / put back on re-enable.
-  const locateSlices = (text) => {
-    let pos = 0;
-    const locs = new Map();
-    for (const t of state.tags) {
-      const slice = String(t.slice || t.text || "");
-      if (!slice) continue;
-      const i = text.indexOf(slice, pos);
-      if (i < 0) continue;
-      locs.set(t, { start: i, end: i + slice.length });
-      pos = i + slice.length;
-    }
-    return locs;
-  };
-
-  const cutSpan = (text, start, end) => {
-    let s = start, e = end;
-    const after = text.slice(e).match(new RegExp(`^${SEPS}\\s*`));
-    if (after) e += after[0].length;
-    else {
-      const before = text.slice(0, s).match(new RegExp(`\\s*${SEPS}$`));
-      if (before) s -= before[0].length;
-    }
-    return text.slice(0, s) + text.slice(e);
-  };
-
-  // Whole-slice search: the match must sit between separators / brackets so a
-  // short tag name never eats a piece of a longer neighbor.
-  const findStandalone = (text, s) => {
-    let pos = 0;
-    for (;;) {
-      const i = text.indexOf(s, pos);
-      if (i < 0) return -1;
-      const before = i === 0 || /[\s,，。．({\[]/.test(text[i - 1]);
-      const after = i + s.length >= text.length || /[\s,，。．)}\]]/.test(text[i + s.length]);
-      if (before && after) return i;
-      pos = i + 1;
-    }
-  };
-
-  const cutTagFromText = (text, tag) => {
-    const s = String(tag.text || "").trim();
-    const w = Number(tag.weight) || 1;
-    const cands = [];
-    if (Math.abs(w - 1) >= 1e-6) cands.push(`(${s}:${fmtWeight(w)})`);
-    if (Math.abs(w - 1.1) < 1e-6) cands.push(`(${s})`);
-    if (Math.abs(w - 1.21) < 1e-6) cands.push(`((${s}))`);
-    if (tag.slice) cands.push(String(tag.slice));
-    cands.push(s);
-    for (const cand of cands) {
-      if (!cand) continue;
-      const i = cand === String(tag.slice) ? text.indexOf(cand) : findStandalone(text, cand);
-      if (i >= 0) return cutSpan(text, i, i + cand.length);
-    }
-    return null;
-  };
-
-  const insertTagIntoText = (text, tag) => {
-    const slice = String(tag.slice || tag.text || "").trim();
-    if (!slice) return text;
-    const locs = locateSlices(text);
-    const idx = state.tags.indexOf(tag);
-    // After the previous tag (consuming its trailing separator) — this puts
-    // the slice back at its original spot.
-    for (let i = idx - 1; i >= 0; i--) {
-      const loc = locs.get(state.tags[i]);
-      if (!loc) continue;
-      let end = loc.end;
-      const m = text.slice(end).match(new RegExp(`^\\s*${SEPS}\\s*`));
-      if (m) end += m[0].length;
-      return text.slice(0, end) + slice + text.slice(end);
-    }
-    // Before the next tag.
-    for (let i = idx + 1; i < state.tags.length; i++) {
-      const loc = locs.get(state.tags[i]);
-      if (!loc) continue;
-      return text.slice(0, loc.start) + slice + ", " + text.slice(loc.start);
-    }
-    const trimmed = text.replace(/\s+$/, "");
-    return trimmed + (new RegExp(`${SEPS}$`).test(trimmed) ? " " : ", ") + slice;
-  };
-
-  state.syncDisabledToText = (removedTag) => {
+  // Disabling / enabling / deleting a tag, or hiding / showing a group,
+  // updates the prompt box in place: the as-typed slice of every affected tag
+  // is cut out (with one separator) or put back, without reformatting the
+  // rest. The rebuild aligns the current text with the tag list by ORDER +
+  // CONTENT (never by position-free indexOf), so duplicate tags and repeated
+  // hide/show cycles cannot pair a slice with the wrong tag instance — and
+  // already-fused leftovers are dropped instead of propagated.
+  // parsePrompt records each tag's as-typed slice (tag.slice).
+  state.syncDisabledToText = (removedTag) => { // removedTag: handled by drop
     if (autoFormat()) return; // format on: syncText rewrites canonically
-    let text = String(state.prompt.value ?? "");
-    if (!text) return;
-    // 1) Tags that just became visible but are missing from the text: insert.
+    const text = String(state.prompt.value ?? "");
+    if (!text.trim()) return;
+
+    // 1) Split the text into as-typed slices + the raw separator after each.
+    const parts = [];
+    {
+      let buf = "";
+      let depth = 0;
+      let i = 0;
+      const n = text.length;
+      while (i < n) {
+        const ch = text[i];
+        if ("([{".includes(ch)) depth++;
+        else if (")]}".includes(ch)) depth = Math.max(0, depth - 1);
+        if (depth === 0 && isSepChar(ch, sepOpts())) {
+          const s = buf.trim();
+          buf = "";
+          // Gather the raw separator run (separators + spaces) as typed.
+          let sep = ch;
+          i++;
+          while (i < n && (isSepChar(text[i], sepOpts()) || /\s/.test(text[i]))) {
+            sep += text[i];
+            i++;
+          }
+          if (s) parts.push({ slice: s, sepAfter: sep });
+          continue;
+        }
+        buf += ch;
+        i++;
+      }
+      const s = buf.trim();
+      if (s) parts.push({ slice: s, sepAfter: "" });
+    }
+
+    // 2) Align enabled tags with parsed slices in order (content-checked).
+    const bodyOf = (slice) => String(parseTag(slice).text || "").trim();
+    const matches = (slice, tag) => {
+      const s = bodyOf(slice);
+      const tt = String(tag.text || "").trim();
+      const st = String(tag.slice || "").trim();
+      return s === tt || slice === st || (!!st && s === bodyOf(st));
+    };
+    const consumed = new Array(parts.length).fill(false);
+    const outSlice = new Map(); // tag -> {slice, sepAfter} | null = insert
     for (const t of state.tags) {
-      if (effDisabled(t) || locateSlices(text).has(t)) continue;
-      text = insertTagIntoText(text, t);
+      if (effDisabled(t)) continue;
+      let hit = -1;
+      for (let j = 0; j < parts.length; j++) {
+        if (!consumed[j] && matches(parts[j].slice, t)) { hit = j; break; }
+      }
+      if (hit >= 0) {
+        consumed[hit] = true;
+        outSlice.set(t, { slice: parts[hit].slice, sepAfter: parts[hit].sepAfter });
+      } else {
+        outSlice.set(t, null);
+      }
     }
-    // 2) Disabled / group-hidden / just-deleted tags present in the text: cut.
-    const gone = state.tags.filter(t => effDisabled(t));
-    if (removedTag) gone.push(removedTag);
-    for (const t of gone) {
-      const next = cutTagFromText(text, t);
-      if (next !== null) text = next;
+
+    // 3) Rebuild: emit the enabled tags in list order. Parsed slices keep
+    // their as-typed trailing separators (so the user's spacing survives);
+    // re-inserted tags join with ", ". Unclaimed leftovers (corrupt or
+    // deleted tags) fall out naturally.
+    const disp = (s) => (under() ? String(s || "").replace(/_/g, " ") : String(s || ""));
+    let out = "";
+    let first = true;
+    for (const t of state.tags) {
+      if (effDisabled(t)) continue;
+      const info = outSlice.get(t);
+      if (info === undefined) continue;
+      let slice;
+      let sepAfter;
+      if (info) {
+        slice = info.slice;
+        sepAfter = info.sepAfter;
+      } else {
+        slice = disp(String(t.slice || t.text || "")).trim();
+        if (!slice) continue;
+        sepAfter = ", ";
+      }
+      // A re-inserted slice needs a separator before it (a parsed slice
+      // inherits the separator the previous emitted slice carried).
+      if (!first && info === null && !/[\s,，。．]$/.test(out)) out += ", ";
+      out += slice + sepAfter;
+      first = false;
     }
-    if (text !== state.prompt.value) {
-      setPromptText(text);
-      state.lastDisplay = text;
+
+    if (out !== text) {
+      setPromptText(out);
+      state.lastDisplay = out;
+    }
+    // Refresh the slices so later cuts/inserts use the current text.
+    for (const t of state.tags) {
+      const info = outSlice.get(t);
+      if (info) t.slice = info.slice;
+      else if (info === null) {
+        t.slice = disp(String(t.slice || t.text || "")).trim();
+      }
     }
   };
 
