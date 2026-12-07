@@ -981,8 +981,10 @@ function build(node, opts = {}) {
     const list = overlay.querySelector(".pte-gd-list");
     nameInput.value = oldName || "";
 
-    const selected = new Set(
-      state.tags.filter(t => t.group === oldName).map(t => t.id));
+    // New group: start with nothing selected. Edit: preselect the members.
+    const selected = new Set(oldName
+      ? state.tags.filter(t => t.group === oldName).map(t => t.id)
+      : []);
     for (const t of state.tags) {
       const chip = document.createElement("span");
       const text = under() ? String(t.text || "").replace(/_/g, " ") : String(t.text || "");
@@ -1017,6 +1019,14 @@ function build(node, opts = {}) {
     overlay.querySelector(".pte-gd-save").addEventListener("click", () => {
       const name = nameInput.value.trim();
       if (!name) { nameInput.focus(); return; }
+      const hint = overlay.querySelector(".pte-gd-hint");
+      // Creating an empty group is a no-op — require at least one tag.
+      if (!oldName && !selected.size) {
+        hint.textContent = "请先单击选择至少一个标签再保存";
+        hint.style.color = "#e05252";
+        hint.style.opacity = "1";
+        return;
+      }
       for (const t of state.tags) {
         if (selected.has(t.id)) t.group = name;
         else if (t.group === oldName) t.group = "";
