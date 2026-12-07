@@ -77,6 +77,28 @@ const STYLE = `
   border:1px solid var(--border-color,#555); border-radius:3px; cursor:pointer; }
 .pte-status { font-size:11px; opacity:.6; margin-top:5px; min-height:14px; }
 .pte-hint { font-size:11px; opacity:.5; margin-top:3px; }
+/* ---- fold / collapse ---- */
+.pte-fold { flex:none; width:16px; background:none; border:none; cursor:pointer;
+  color:var(--fg-color,#ccc); padding:0; font-size:11px; line-height:1; text-align:center; }
+.pte-fold:hover { filter:brightness(1.4); }
+.pte-root.pte-f-prompt .pte-textarea,
+.pte-root.pte-f-prompt .pte-suggest { display:none; }
+.pte-root.pte-f-orig .pte-groups,
+.pte-root.pte-f-orig .pte-box.pte-original { display:none; }
+.pte-root.pte-f-trans .pte-box.pte-translated,
+.pte-root.pte-f-trans .pte-status,
+.pte-root.pte-f-trans .pte-hint { display:none; }
+/* ---- tag groups ---- */
+.pte-groups { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin:3px 0; }
+.pte-groups:empty { display:none; }
+.pte-group-chip { display:inline-flex; align-items:center; gap:4px; padding:1px 7px;
+  border:1px solid var(--border-color,#666); border-radius:4px;
+  background:var(--comfy-input-bg,#303030); color:var(--input-text,#ddd);
+  cursor:pointer; font-size:12px; min-height:20px; user-select:none; }
+.pte-group-chip:hover { filter:brightness(1.25); }
+.pte-group-chip.pte-off { opacity:.45; text-decoration:line-through; }
+.pte-group-chip .pte-g-count { opacity:.5; font-size:10px; font-style:normal; }
+.pte-pop input.pte-pop-group { width:110px; }
 /* ---- file path picker (Load Image From Path) ---- */
 .pte-fp-root { width:100%; height:100%; box-sizing:border-box; }
 .pte-fp-inner { width:100%; height:100%; box-sizing:border-box;
@@ -195,7 +217,6 @@ function parsePrompt(text, sep = null) {
 
 function parseTag(text) {
   let body = text.trim();
-  const raw = body; // as-typed source slice (underscores / original weight notation)
   let weight = 1.0;
 
   let m = body.match(/^\((.*):([0-9]*\.?[0-9]+)\)$/);
@@ -210,7 +231,7 @@ function parseTag(text) {
     weight = 1.1;
   }
 
-  return { id: uid(), text: body, raw, translation: "", weight, disabled: false };
+  return { id: uid(), text: body, translation: "", weight, disabled: false };
 }
 
 function fmtWeight(w) {
@@ -227,16 +248,8 @@ function serialize(tags, under = false) {
   }).filter(Boolean).join(", ");
 }
 
-// Canonical raw form of one tag — used when the as-typed raw slice is
-// unavailable (legacy saves) or the tag's text/weight was just edited.
-function refreshRaw(t) {
-  const s = (t.text || "").trim();
-  const w = Number(t.weight ?? 1);
-  t.raw = Math.abs(w - 1) < 1e-6 ? s : `(${s}:${fmtWeight(w)})`;
-}
-
-function serializeTranslations(tags) {
-  return tags.filter(t => !t.disabled)
+function serializeTranslations(tags, extraOff = null) {
+  return tags.filter(t => !t.disabled && !(extraOff && extraOff(t)))
     .map(t => (t.translation || "").trim())
     .filter(Boolean).join(", ");
 }
@@ -292,7 +305,7 @@ function createTag(node, tag, index, translated) {
   const missing = translated && !(tag.translation || "").trim();
   if (csvUnmatched) el.classList.add("pte-untrans");
   else if (missing) el.classList.add("pte-missing");
-  if (tag.disabled) el.classList.add("pte-disabled");
+  if (node.__pte.effDisabled(tag)) el.classList.add("pte-disabled");
   el.textContent = label;
   el.title = csvUnmatched ? "无法翻译（词库中无对应词条）"
     : (missing ? "未翻译" : label);
@@ -417,12 +430,9 @@ function createTag(node, tag, index, translated) {
     // box is updated in place (no re-render) so a fast double-click still
     // lands on the same element and the edit prompt keeps working.
     tag.disabled = !tag.disabled;
-    // Keep the preserved raw text in sync: cut the slice out on disable,
-    // put it back on re-enable ("自动调整格式" off mode).
-    pte.applyTagSetToRaw?.();
     for (const box of [pte.original, pte.translated]) {
       const twin = box.querySelector(`.pte-tag[data-uid="${tag.id}"]`);
-      if (twin) twin.classList.toggle("pte-disabled", !!tag.disabled);
+      if (twin) twin.classList.toggle("pte-disabled", !!node.__pte.effDisabled(tag));
     }
     pte.syncText();
   });
@@ -463,6 +473,10 @@ function createTag(node, tag, index, translated) {
           <input type="number" min="0.1" max="10" step="0.05">
           <button type="button" title="删除">×</button>
         </div>
+        <div class="pte-pop-row">
+          <span>分组</span>
+          <input type="text" class="pte-pop-group" placeholder="无">
+        </div>
       </div>
     `;
   }
@@ -481,7 +495,16 @@ function createTag(node, tag, index, translated) {
     // under the pointer and close it while the spinner arrows are clicked.
     weightInput.addEventListener("input", e => {
       tag.weight = Number(e.target.value) || 1;
-      refreshRaw(tag);
+      node.__pte.syncText();
+    });
+  }
+
+  const groupInput = pop.querySelector(".pte-pop-group");
+  if (groupInput) {
+    groupInput.value = tag.group || "";
+    groupInput.addEventListener("input", e => {
+      tag.group = e.target.value.trim();
+      node.__pte.renderGroups?.();
       node.__pte.syncText();
     });
   }
@@ -491,8 +514,6 @@ function createTag(node, tag, index, translated) {
     const pte = node.__pte;
     const i = pte.tags.indexOf(tag);
     if (i >= 0) pte.tags.splice(i, 1);
-    // Cut the deleted tag's slice out of the preserved raw text too.
-    pte.applyTagSetToRaw?.(tag);
     pte.render();
   });
 
@@ -503,10 +524,7 @@ function createTag(node, tag, index, translated) {
     const value = window.prompt("编辑 Tag", label);
     if (value == null) return;
     if (translated) tag.translation = value.trim();
-    else {
-      tag.text = value.trim();
-      refreshRaw(tag);
-    }
+    else tag.text = value.trim();
     node.__pte.render();
   });
 
@@ -689,18 +707,8 @@ function setupSuggest(node, state, nativeDataset) {
     const next = state.applyUnderscore
       ? state.applyUnderscore(text.slice(0, p.start) + inserted + text.slice(p.end))
       : text.slice(0, p.start) + inserted + text.slice(p.end);
-    // Map the insertion back onto the preserved raw text (the display
-    // projection is 1:1) so the original stays restorable; after a canonical
-    // rewrite the inserted text becomes the new raw baseline.
-    let raw = next;
-    if (state.displayIsRaw && (state.rawPrompt ?? "").length === text.length) {
-      raw = state.rawPrompt.slice(0, p.start) + inserted + state.rawPrompt.slice(p.end);
-    }
-    state.rawPrompt = raw;
-    node.properties = node.properties || {};
-    node.properties.pte_raw_prompt = raw;
     state.setDisplay(next);
-    state.rebuildFromText(raw);
+    state.rebuildFromText(next);
     state.render();
     const caret = p.start + inserted.length;
     try { promptEl.setSelectionRange(caret, caret); } catch (err) { /* ignore */ }
@@ -774,10 +782,11 @@ function build(node, opts = {}) {
   root.innerHTML = `
     <div class="pte-inner">
       <div class="pte-row">
+        <button class="pte-fold" data-fold="prompt" type="button" title="折叠 / 展开">▾</button>
         <div class="pte-label">原始提示词</div>
-        <label class="pte-auto" title="开启后，提示词中的所有下划线会替换成空格">
+        <label class="pte-auto" title="开启后，提示词中的所有下划线会替换成空格（取消勾选不会还原）">
           <input type="checkbox" class="pte-under-check">下划线转空格</label>
-        <label class="pte-auto pte-fmt-wrap" title="开启后，编辑标签会自动重排逗号和空格；关闭后保持你输入的排版">
+        <label class="pte-auto pte-fmt-wrap" title="开启后，编辑标签会自动重排逗号和空格；取消勾选后保持当前排版（不会还原之前的格式）">
           <input type="checkbox" class="pte-fmt-check" checked>自动调整格式</label>
         <select class="pte-ds-select" style="display:none" title="联想数据集（输入时匹配的词库）"></select>
       </div>
@@ -785,15 +794,18 @@ function build(node, opts = {}) {
       <div class="pte-suggest"></div>
       <div class="pte-fixed">
         <div class="pte-row">
+          <button class="pte-fold" data-fold="orig" type="button" title="折叠 / 展开">▾</button>
           <div class="pte-label">Tags</div>
           <label class="pte-auto" title="勾选后，英文句号 . 也可以分隔标签">
             <input type="checkbox" class="pte-sep-dot-check">句点分隔</label>
           <label class="pte-auto" title="勾选后，中文逗号 ， 和句号 。 也可以分隔标签">
             <input type="checkbox" class="pte-sep-cn-check">中文逗号句号分隔</label>
         </div>
+        <div class="pte-groups"></div>
         <div class="pte-box pte-original"></div>
 
         <div class="pte-row">
+          <button class="pte-fold" data-fold="trans" type="button" title="折叠 / 展开">▾</button>
           <div class="pte-label">翻译结果 Tags</div>
           <label class="pte-auto" title="输入或修改标签后自动翻译">
             <input type="checkbox" class="pte-auto-check" checked>自动</label>
@@ -803,7 +815,7 @@ function build(node, opts = {}) {
         </div>
         <div class="pte-box pte-translated"></div>
         <div class="pte-status"></div>
-        <div class="pte-hint">悬停：权重 / 删除 · 拖动：排序 · 单击：停用 / 启用 · 双击：编辑</div>
+        <div class="pte-hint">悬停：权重 / 分组 / 删除 · 拖动：排序 · 单击：停用 / 启用 · 双击：编辑</div>
       </div>
     </div>
   `;
@@ -812,8 +824,11 @@ function build(node, opts = {}) {
   const fixedEl = root.querySelector(".pte-fixed");
 
   // Natural slot height = fixed content (tags/translation boxes + labels)
-  // plus the textarea at its min-height, plus label margins/slack.
-  const naturalSlot = () => (fixedEl.offsetHeight || 0) + 96;
+  // plus the textarea at its min-height, plus label margins/slack. With the
+  // prompt section folded the textarea is display:none — only the label row
+  // remains above the fixed block (~34px slack).
+  const naturalSlot = () => (fixedEl.offsetHeight || 0) +
+    (root.classList.contains("pte-f-prompt") ? 34 : 96);
 
   let overhead = 0;
 
@@ -850,6 +865,7 @@ function build(node, opts = {}) {
     original: root.querySelector(".pte-original"),
     translated: root.querySelector(".pte-translated"),
     lang: root.querySelector(".pte-lang"),
+    groups: root.querySelector(".pte-groups"),
     underCheck: root.querySelector(".pte-under-check"),
     fmtCheck: root.querySelector(".pte-fmt-check"),
     fmtWrap: root.querySelector(".pte-fmt-wrap"),
@@ -877,9 +893,48 @@ function build(node, opts = {}) {
     if (state.fmtWrap) state.fmtWrap.style.display = "none";
   }
 
-  // Underscore→space is a pure PROJECTION: tags keep their raw as-typed text
-  // (`t.text` / `t.raw`), and the conversion is applied where text is shown
-  // or output. Unchecking therefore restores the original format.
+  // ---- tag groups -----------------------------------------------------------
+  // Tags may carry a group name (set in the hover popup). A group can be
+  // hidden/shown with one click on its chip in the groups bar; hidden-group
+  // tags behave exactly like disabled ones (excluded from text and output)
+  // while keeping their own enabled state. Hidden groups persist via
+  // node.properties.
+  const hiddenGroups = () => new Set(node.properties?.pte_hidden_groups || []);
+  const effDisabled = (t) => !!t.disabled || (!!t.group && hiddenGroups().has(t.group));
+  state.effDisabled = effDisabled;
+  const activeTags = () => state.tags.filter(t => !effDisabled(t));
+
+  const renderGroups = () => {
+    const row = state.groups;
+    if (!row) return;
+    row.replaceChildren();
+    const names = [...new Set(state.tags.map(t => t.group).filter(Boolean))];
+    const hidden = hiddenGroups();
+    for (const name of names) {
+      const chip = document.createElement("span");
+      chip.className = "pte-group-chip" + (hidden.has(name) ? " pte-off" : "");
+      chip.appendChild(document.createTextNode(name));
+      const cnt = document.createElement("i");
+      cnt.className = "pte-g-count";
+      cnt.textContent = String(state.tags.filter(t => t.group === name).length);
+      chip.appendChild(cnt);
+      chip.title = "点击显示 / 隐藏该组标签";
+      chip.addEventListener("click", () => {
+        const h = hiddenGroups();
+        if (h.has(name)) h.delete(name); else h.add(name);
+        node.properties = node.properties || {};
+        node.properties.pte_hidden_groups = [...h];
+        state.render();
+      });
+      row.appendChild(chip);
+    }
+  };
+  state.renderGroups = renderGroups;
+
+  // Underscore→space is DESTRUCTIVE: checking it converts every underscore
+  // in the prompt and tag texts to a space for good; unchecking does not
+  // restore anything. While checked, eff() is kept as a safety net for text
+  // typed or loaded in before the conversion handler runs.
   const under = () => !!state.underCheck?.checked;
   const eff = (s) => (under() ? String(s || "").replace(/_/g, " ") : String(s || ""));
 
@@ -947,14 +1002,15 @@ function build(node, opts = {}) {
   // Push current tags/translations into the native (hidden) value widgets.
   // Writing .value goes through the widget's own setter, which updates the
   // frontend widget store (options.setValue) used by queue/save.
-  // `text` is the effective (underscore-converted) form so it always matches
-  // the prompt text; `raw` preserves the as-typed form for restore.
+  // `text` is the effective (underscore-converted) tag body WITHOUT weight
+  // wrapping — the weight lives in the weight field so reloads never stack
+  // another "(...:1.25)" layer.
   const tagsStateJson = () => JSON.stringify(state.tags.map(t => ({
     text: eff(t.text),
-    raw: t.raw || (t.text || ""),
     translation: t.translation || "",
     weight: Number(t.weight) || 1,
     disabled: !!t.disabled,
+    group: t.group || "",
   })));
 
   // Programmatic textarea writes must not yank the caret to the end. Assigning
@@ -976,13 +1032,7 @@ function build(node, opts = {}) {
     try { el.setSelectionRange(mapPos(s), mapPos(e2)); } catch (err) { /* ignore */ }
   };
 
-  // Whole-prompt original text (verbatim, as typed/loaded). Programmatic
-  // rewrites (canonical serialization) never touch it — unchecking
-  // "下划线转空格" / "自动调整格式" restores it exactly. Persisted via
-  // node.properties so it survives workflow save/load.
-  state.rawPrompt = "";
   state.lastDisplay = "";
-  state.displayIsRaw = true;
   const setDisplay = (text) => {
     state.suppressInput = true;
     setPromptText(text);
@@ -991,111 +1041,32 @@ function build(node, opts = {}) {
   };
   state.setDisplay = setDisplay;
 
-  // "自动调整格式"（仅 Plus）：关闭后编辑标签不再把序列化文本写回提示词
-  // 输入框，用户输入的逗号/空格排版保持原样（隐藏 widget 仍存规范文本）。
+  // "自动调整格式"（仅 Plus）：开启时标签操作会把规范化文本写回提示词输入框；
+  // 关闭后不再重写输入框——当前是什么样就保持什么样（破坏性，取消不还原）。
   const autoFormat = () => !state.fmtCheck || state.fmtCheck.checked;
 
   // Extra separators (both nodes, persisted via node.properties).
   const sepOpts = () => ({ dot: !!state.sepDot?.checked, cn: !!state.sepCn?.checked });
   state.sepOpts = sepOpts;
 
-  // Rewrite the prompt box from the current toggle state:
-  // format on → canonical serialization; format off → the whole original
-  // text as typed/loaded (underscore-converted for display when needed).
+  // Rewrite the prompt box when the "自动调整格式" toggle turns ON (canonical
+  // serialization). Turning it OFF keeps the current text untouched.
   const redrawPrompt = () => {
     if (autoFormat()) {
-      setDisplay(serialize(state.tags, under()) +
+      setDisplay(serialize(activeTags(), under()) +
         trailingSeparator(state.prompt.value, sepOpts()));
-      state.displayIsRaw = false;
-    } else {
-      setDisplay(eff(state.rawPrompt));
-      state.displayIsRaw = true;
     }
-  };
-
-  // Surgical raw-text edits for disable / enable / delete while "自动调整格
-  // 式" is off: cut the affected tag's slice out of the preserved original
-  // text (or re-insert it on re-enable) without reformatting anything else.
-  const locateSlices = (raw) => {
-    let pos = 0;
-    const locs = new Map();
-    for (const t of state.tags) {
-      const slice = String(t.raw ?? t.text ?? "");
-      if (!slice) continue;
-      const i = raw.indexOf(slice, pos);
-      if (i < 0) continue;
-      locs.set(t, { start: i, end: i + slice.length });
-      pos = i + slice.length;
-    }
-    return locs;
-  };
-
-  state.applyTagSetToRaw = (removedTag) => {
-    if (autoFormat()) return; // format on: syncText rewrites canonically
-    let raw = String(state.rawPrompt ?? "");
-    if (!raw) return;
-    const SEPS = "[,，。．]";
-    const insertSlice = (text, tag) => {
-      const slice = String(tag.raw ?? tag.text ?? "").trim();
-      if (!slice) return text;
-      const locs = locateSlices(text);
-      const idx = state.tags.indexOf(tag);
-      // After the previous tag (consuming its trailing separator) — this
-      // puts the slice back at its original spot.
-      for (let i = idx - 1; i >= 0; i--) {
-        const loc = locs.get(state.tags[i]);
-        if (!loc) continue;
-        let end = loc.end;
-        const m = text.slice(end).match(new RegExp(`^\\s*${SEPS}\\s*`));
-        if (m) end += m[0].length;
-        return text.slice(0, end) + slice + text.slice(end);
-      }
-      // Before the next tag.
-      for (let i = idx + 1; i < state.tags.length; i++) {
-        const loc = locs.get(state.tags[i]);
-        if (!loc) continue;
-        return text.slice(0, loc.start) + slice + ", " + text.slice(loc.start);
-      }
-      const trimmed = text.replace(/\s+$/, "");
-      return trimmed + (/[,，。．]$/.test(trimmed) ? " " : ", ") + slice;
-    };
-    // 1) Re-enabled tags whose slice was cut earlier: put it back.
-    for (const t of state.tags) {
-      if (t.disabled || locateSlices(raw).has(t)) continue;
-      raw = insertSlice(raw, t);
-    }
-    // 2) Disabled / deleted tags: cut the slice plus one separator.
-    const gone = state.tags.filter(t => t.disabled);
-    if (removedTag) gone.push(removedTag);
-    for (const t of gone) {
-      const loc = locateSlices(raw).get(t);
-      if (!loc) continue;
-      let { start, end } = loc;
-      const after = raw.slice(end).match(new RegExp(`^${SEPS}\\s*`));
-      if (after) end += after[0].length;
-      else {
-        const before = raw.slice(0, start).match(new RegExp(`\\s*${SEPS}$`));
-        if (before) start -= before[0].length;
-      }
-      raw = raw.slice(0, start) + raw.slice(end);
-    }
-    state.rawPrompt = raw;
-    node.properties = node.properties || {};
-    node.properties.pte_raw_prompt = raw;
-    setDisplay(eff(raw));
-    state.displayIsRaw = true;
   };
 
   state.syncText = () => {
-    const base = serialize(state.tags, under());
+    const base = serialize(activeTags(), under());
     if (autoFormat()) {
       const text = base + trailingSeparator(state.prompt.value, sepOpts());
       if (state.prompt.value !== text) setDisplay(text);
       state.lastDisplay = state.prompt.value;
-      state.displayIsRaw = false;
     }
     if (nativePrompt) nativePrompt.value = base;
-    if (nativeTranslated) nativeTranslated.value = serializeTranslations(state.tags);
+    if (nativeTranslated) nativeTranslated.value = serializeTranslations(state.tags, effDisabled);
     if (nativeState) nativeState.value = tagsStateJson();
   };
 
@@ -1112,7 +1083,7 @@ function build(node, opts = {}) {
     // textarea shows the converted form when the toggle is on.
     const parsedTexts = new Set(parsed.map(p => eff(p.text).trim()));
     const anchors = new Set(old.filter(t =>
-      t.disabled && !parsedTexts.has(eff(t.text).trim())));
+      effDisabled(t) && !parsedTexts.has(eff(t.text).trim())));
 
     if (!anchors.size) { state.tags = parsed; return; }
 
@@ -1187,6 +1158,7 @@ function build(node, opts = {}) {
     }
     state.original.replaceChildren();
     state.translated.replaceChildren();
+    renderGroups();
 
     state.tags.forEach((tag, i) => {
       state.original.appendChild(createTag(node, tag, i, false));
@@ -1197,8 +1169,8 @@ function build(node, opts = {}) {
       // Keep the textarea exactly as typed; only push values to hidden
       // widgets (the prompt widget gets the canonical serialized text so
       // save/load stays consistent even with a trailing comma mid-typing).
-      if (nativePrompt) nativePrompt.value = serialize(state.tags, under());
-      if (nativeTranslated) nativeTranslated.value = serializeTranslations(state.tags);
+      if (nativePrompt) nativePrompt.value = serialize(activeTags(), under());
+      if (nativeTranslated) nativeTranslated.value = serializeTranslations(state.tags, effDisabled);
       if (nativeState) nativeState.value = tagsStateJson();
     } else {
       state.syncText();
@@ -1286,23 +1258,27 @@ function build(node, opts = {}) {
         state.autoPending = true;
         return;
       }
-      const hasMissing = state.tags.some(t => !t.disabled && !(t.translation || "").trim());
+      const hasMissing = state.tags.some(t => !effDisabled(t) && !(t.translation || "").trim());
       if (hasMissing) doTranslate();
     }, delay);
   };
   state.scheduleAuto = scheduleAuto;
 
   // ---- underscore → space toggle -----------------------------------------
-  // When on, every underscore in the prompt is replaced by a space — both the
-  // text already present (on toggle) and anything typed/pasted/inserted later.
+  // Destructive: when checked, every underscore in the prompt and in the tag
+  // texts is replaced by a space right away (and anything typed later too).
+  // Unchecking does NOT restore the underscores — what's shown is what stays.
   const underCheck = state.underCheck;
   const applyUnderscore = (text) =>
     (underCheck?.checked ? String(text).replace(/_/g, " ") : String(text));
   state.applyUnderscore = applyUnderscore;
   underCheck?.addEventListener("change", () => {
-    // Tags keep their raw text; only the display/output projection changes,
-    // so unchecking restores the original underscores.
-    redrawPrompt();
+    if (underCheck.checked) {
+      const t = state.prompt.value.replace(/_/g, " ");
+      setPromptText(t);
+      state.rebuildFromText(t);
+      state.tags.forEach(tg => { tg.text = String(tg.text || "").replace(/_/g, " "); });
+    }
     state.render();
     scheduleAuto(900);
   });
@@ -1315,7 +1291,8 @@ function build(node, opts = {}) {
     fmtCheck.addEventListener("change", () => {
       node.properties = node.properties || {};
       node.properties.pte_auto_format = fmtCheck.checked;
-      // On: canonical serialization; off: restore each tag's raw as-typed form.
+      // Turning it ON reformats the prompt canonically; turning it OFF keeps
+      // the current text as-is (destructive — no way back to a former format).
       redrawPrompt();
       state.render();
     });
@@ -1328,17 +1305,46 @@ function build(node, opts = {}) {
     check.addEventListener("change", () => {
       node.properties = node.properties || {};
       node.properties[key] = check.checked;
-      // Re-split the prompt with the new separator set (from the raw text so
-      // the preserved original form is kept).
-      state.rebuildFromText(state.displayIsRaw
-        ? (state.rawPrompt ?? state.prompt.value)
-        : state.prompt.value);
+      // Re-split the prompt with the new separator set.
+      state.rebuildFromText(state.prompt.value);
       state.render();
       scheduleAuto(900);
     });
   };
   wireSep(state.sepDot, "pte_sep_dot");
   wireSep(state.sepCn, "pte_sep_cn");
+
+  // ---- fold / collapse ------------------------------------------------------
+  // Each section (prompt / tags / translated) folds independently via the ▾
+  // button in its label row; the choice persists via node.properties.
+  const FOLD_KEYS = { prompt: "pte_fold_prompt", orig: "pte_fold_orig", trans: "pte_fold_trans" };
+  const applyFolds = () => {
+    for (const [key, prop] of Object.entries(FOLD_KEYS)) {
+      const off = node.properties?.[prop] === true;
+      root.classList.toggle(`pte-f-${key}`, off);
+      const btn = root.querySelector(`.pte-fold[data-fold="${key}"]`);
+      if (btn) btn.textContent = off ? "▸" : "▾";
+    }
+  };
+  root.querySelectorAll(".pte-fold").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const prop = FOLD_KEYS[btn.dataset.fold];
+      if (!prop) return;
+      node.properties = node.properties || {};
+      node.properties[prop] = !(node.properties[prop] === true);
+      applyFolds();
+      // Folding changes the natural content height in BOTH directions — the
+      // grow-only fitter refuses to shrink, so resize directly.
+      requestAnimationFrame(() => {
+        if (!node.graph || !node.size) return;
+        const w = fixedEl.clientWidth;
+        if (!w) return;
+        node.setSize?.([node.size[0], naturalSlot() + overhead]);
+        node.setDirtyCanvas?.(true, true);
+      });
+    });
+  });
+  applyFolds();
 
   if (opts.suggest) setupSuggest(node, state, nativeDataset);
 
@@ -1358,40 +1364,18 @@ function build(node, opts = {}) {
     if (state.autoCheck.checked) scheduleAuto(200);
   });
 
-  // Typing keeps raw text (no cursor fighting); tag ops rebuild everything.
+  // Typing: parse the typed text directly (the textarea is always the
+  // source of truth — no hidden baseline).
   state.prompt.addEventListener("input", () => {
     if (state.suppressInput) return;
-    const v = state.prompt.value;
-    const prevD = state.lastDisplay ?? "";
-    const prevR = state.rawPrompt ?? "";
-    let raw;
-    if (state.displayIsRaw && prevD.length === prevR.length) {
-      // Map the typed edit back onto the raw text: the underscore
-      // conversion is 1:1 (length-preserving), so display offsets equal
-      // raw offsets — underscores typed mid-session are preserved.
-      let p = 0;
-      const maxP = Math.min(prevD.length, v.length);
-      while (p < maxP && prevD[p] === v[p]) p++;
-      let s = 0;
-      const maxS = Math.min(prevD.length - p, v.length - p);
-      while (s < maxS && prevD[prevD.length - 1 - s] === v[v.length - 1 - s]) s++;
-      raw = prevR.slice(0, p) + v.slice(p, v.length - s) + prevR.slice(prevR.length - s);
-    } else {
-      // The display had been canonically rewritten (tag ops with format
-      // on): the typed text becomes the new raw baseline.
-      raw = v;
+    let v = state.prompt.value;
+    if (under()) {
+      const c = v.replace(/_/g, " ");
+      if (c !== v) { setPromptText(c); v = c; }
     }
-    state.rawPrompt = raw;
-    node.properties = node.properties || {};
-    node.properties.pte_raw_prompt = raw;
-    // Parse the RAW text so tags capture underscores before the display
-    // conversion below.
-    state.rebuildFromText(raw);
+    state.rebuildFromText(v);
     state.render({ keepRaw: true });
-    state.displayIsRaw = true;
-    const disp = eff(raw);
-    if (disp !== v) setDisplay(disp);
-    else state.lastDisplay = v;
+    state.lastDisplay = v;
     scheduleAuto(900);
   });
 
@@ -1403,16 +1387,10 @@ function build(node, opts = {}) {
       // callback. Ignore echoes describing the tags we already have (e.g.
       // the canonical text pushed while typing), otherwise the rewrite
       // would eat spaces/trailing commas mid-edit.
-      if (serialize(parsePrompt(text, sepOpts()), under()) === serialize(state.tags, under())) return;
+      if (serialize(parsePrompt(text, sepOpts()), under()) === serialize(activeTags(), under())) return;
       state.suppressInput = true;
       setPromptText(text);
       state.suppressInput = false;
-      // External edit: it becomes the new raw baseline.
-      state.rawPrompt = text;
-      state.lastDisplay = state.prompt.value;
-      state.displayIsRaw = true;
-      node.properties = node.properties || {};
-      node.properties.pte_raw_prompt = text;
       state.rebuildFromText(text);
       state.render();
       scheduleAuto(900);
@@ -1422,59 +1400,53 @@ function build(node, opts = {}) {
   // Initial sync from the native widgets + re-sync after workflow loads.
   const resyncFromNative = () => {
     const text = String(nativePrompt?.value ?? "");
-    // Restore the preserved original text when it still describes the same
-    // tags; external edits fall back to the current prompt text.
-    const savedRaw = typeof node.properties?.pte_raw_prompt === "string"
-      ? node.properties.pte_raw_prompt : "";
-    let rawText = text;
-    if (savedRaw) {
-      try {
-        if (serialize(parsePrompt(savedRaw, sepOpts()), under()) ===
-            serialize(parsePrompt(text, sepOpts()), under())) {
-          rawText = savedRaw;
-        }
-      } catch (err) { /* fall back to the prompt text */ }
-    }
     let saved = null;
     try { saved = JSON.parse(nativeState?.value || "null"); } catch (err) { saved = null; }
 
+    const hidden = hiddenGroups();
+    const savedActive = Array.isArray(saved)
+      ? saved.filter(t => t && typeof t === "object" &&
+          !t.disabled && !(t.group && hidden.has(t.group)))
+      : [];
     if (Array.isArray(saved) &&
-        serialize(saved.filter(t => t && !t.disabled), under()) ===
+        serialize(savedActive, under()) ===
         serialize(parsePrompt(text, sepOpts()), under())) {
       // tags_state matches the prompt text: restore the full editor state
-      // (order, weights, translations and disabled flags). `text` is stored
-      // in effective (converted) form, `raw` in the as-typed form — the raw
-      // slice wins so toggling can restore the original format.
+      // (order, weights, translations and disabled flags). `text` holds the
+      // tag body WITHOUT weight wrapping (weights live in the weight field) —
+      // never promote a weight-wrapped form back into the tag text, or each
+      // save/load round-trip would stack another "(...:1.25)" layer.
       state.tags = saved
         .filter(t => t && typeof t === "object")
         .map(t => {
+          let body = String(t.text ?? "");
           const w = Number(t.weight) || 1;
-          const effText = String(t.text ?? "");
-          const raw = typeof t.raw === "string" && t.raw.trim() ? t.raw : "";
+          // Legacy saves (<=1.6.1) could carry a weight-wrapped text (even
+          // stacked, e.g. "((x:1.25):1.25)"); unwrap every layer whose
+          // implied weight matches the saved weight so it is not applied
+          // twice on the next serialize.
+          for (let guard = 0; guard < 5; guard++) {
+            const implied = parseTag(body);
+            if (implied.text !== body && Math.abs(implied.weight - w) < 1e-6) {
+              body = implied.text;
+            } else break;
+          }
           return {
             id: uid(),
-            text: raw || effText,
-            raw: raw ||
-              (Math.abs(w - 1) < 1e-6 ? effText.trim() : `(${effText.trim()}:${fmtWeight(w)})`),
+            text: body,
             translation: String(t.translation ?? ""),
             weight: w,
             disabled: !!t.disabled,
+            group: String(t.group ?? ""),
           };
         });
     } else {
       // External/legacy prompt text: parse it fresh.
       state.tags = parsePrompt(text, sepOpts());
     }
-    state.rawPrompt = rawText;
-    state.displayIsRaw = true;
-    node.properties = node.properties || {};
-    node.properties.pte_raw_prompt = rawText;
     state.suppressInput = true;
     state.prompt.value = text;
     state.suppressInput = false;
-    // Format off: show the preserved original text (underscore-projected).
-    // Format on: render() below rewrites the display canonically.
-    if (!autoFormat()) setPromptText(eff(rawText));
     state.lastDisplay = state.prompt.value;
     if (nativeLang && nativeLang.value &&
         [...state.lang.options].some(o => o.value === nativeLang.value)) {
@@ -1493,6 +1465,7 @@ function build(node, opts = {}) {
     if (fmtCheck) fmtCheck.checked = this.properties?.pte_auto_format !== false;
     if (state.sepDot) state.sepDot.checked = this.properties?.pte_sep_dot === true;
     if (state.sepCn) state.sepCn.checked = this.properties?.pte_sep_cn === true;
+    applyFolds();
     resyncFromNative();
     state.applyDataset?.();
   };

@@ -24,14 +24,18 @@ Built on the modern `comfy_api.latest` / `ComfyExtension` (V3) node API — requ
   it unloads the translation model; tags with no dataset entry show red
   "untranslatable". The original node always uses the translation model
   (default: Chinese)
-- **Auto format** toggle (Plus node): when off, editing tags no longer rewrites
-  the prompt box with normalized comma/spacing; unchecking restores the
-  original prompt text verbatim (as typed/loaded, spacing included)
-- **Underscore → space** toggle: when on, every `_` in the prompt (typed,
-  pasted or inserted from suggestions) becomes a space; unchecking restores
-  the original text — the as-typed prompt is preserved verbatim per node
+- **Auto format** toggle (Plus node): when on, tag edits rewrite the prompt box
+  with normalized comma/spacing; when off the current text is left untouched —
+  the change is destructive (no way back to a former format)
+- **Underscore → space** toggle: destructive — checking converts every `_` in
+  the prompt and tag texts to a space for good; unchecking does not restore
 - **Extra separators** toggles: optionally split tags on the English period `.`
   and/or the Chinese `，` and `。` as well
+- **Fold sections**: the prompt box, the Tags box and the Translated box can
+  each be collapsed via the ▸/▾ button in their label row (persisted)
+- **Tag groups**: set a group name in a tag's hover popup; a groups bar above
+  the Tags box lets you show/hide a whole group with one click. Hidden-group
+  tags behave like disabled ones; tags remain individually editable
 - 8 model-backed target languages: Chinese / Japanese / Korean / English /
   French / German / Spanish / Russian (loaded on demand, as before)
 - Lazy-loaded `Hy-MT2-1.8B-Q4_K_M` GGUF, full GPU offload (`n_gpu_layers=-1`), batched request with per-item fallback and translation cache
