@@ -579,6 +579,9 @@ function createTag(node, tag, index, translated) {
     if (value == null) return;
     if (translated) tag.translation = value.trim();
     else tag.text = value.trim();
+    // Sync the prompt box too when formatting is off: the old slice no longer
+    // matches the new text, so the alignment drops it and inserts the edit.
+    if (!translated) node.__pte.syncDisabledToText?.();
     node.__pte.render();
   });
 
@@ -1268,8 +1271,14 @@ function build(node, opts = {}) {
     if (!text.trim()) return;
 
     // 1) Split the text into as-typed slices + the raw separator after each.
+    // The split set is FIXED (not sepOpts()): the text may contain separators
+    // typed while the toggle states were different, and dropping them as
+    // "unclaimed" slices would silently delete user content. Half-width "."
+    // is only a separator while the period toggle is on (decimals like 1.5
+    // stay intact otherwise).
     const parts = [];
     {
+      const seps = ",，。．" + (state.sepDot?.checked ? "." : "");
       let buf = "";
       let depth = 0;
       let i = 0;
@@ -1278,13 +1287,13 @@ function build(node, opts = {}) {
         const ch = text[i];
         if ("([{".includes(ch)) depth++;
         else if (")]}".includes(ch)) depth = Math.max(0, depth - 1);
-        if (depth === 0 && isSepChar(ch, sepOpts())) {
+        if (depth === 0 && seps.includes(ch)) {
           const s = buf.trim();
           buf = "";
           // Gather the raw separator run (separators + spaces) as typed.
           let sep = ch;
           i++;
-          while (i < n && (isSepChar(text[i], sepOpts()) || /\s/.test(text[i]))) {
+          while (i < n && (seps.includes(text[i]) || /\s/.test(text[i]))) {
             sep += text[i];
             i++;
           }
@@ -1341,6 +1350,15 @@ function build(node, opts = {}) {
       } else {
         slice = disp(String(t.slice || t.text || "")).trim();
         if (!slice) continue;
+        // Re-inserted slice: reflect the CURRENT weight (the stored slice may
+        // predate a popup weight change that never reached the text). Keep
+        // the stored form when its own weight already matches the tag.
+        const w = Number(t.weight) || 1;
+        const parsedSlice = parseTag(slice);
+        if (Math.abs(w - (Number(parsedSlice.weight) || 1)) >= 1e-6) {
+          const inner = disp(String(parsedSlice.text || "")).trim() || slice;
+          slice = Math.abs(w - 1) >= 1e-6 ? `(${inner}:${fmtWeight(w)})` : inner;
+        }
         sepAfter = ", ";
       }
       // Ensure a separator between consecutive emitted slices: a parsed
