@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-prompt-tag-editor"
-description = "请到kkmlimingfeng/ComfyUI-KKMLMF-Nodes下载最新1.7版本。 Interactive prompt tag editor: tag chips with hover weight/delete popup, double-click edit, press-and-drag reorder, click to disable, period and Chinese comma/period separator toggles, underscore-to-space and auto line-break toggles, auto dedup, tag groups (create/edit dialog, exclusive membership, custom colors, drag to reorder, group line-breaks, show/hide whole groups), collapsible sections, CSV dataset lookup or on-device Tencent Hy-MT2-1.8B GGUF translation, load image from path, a multi reroute node (1-20 pass-through rows with type auto-naming), and a Plus variant with dataset-driven tag suggestions while typing. 中文：请到kkmlimingfeng/ComfyUI-KKMLMF-Nodes下载最新1.7版本。交互式提示词标签编辑器：悬停标签弹出改权重/删除菜单、双击编辑、按住拖动排序、单击停用、句号与中文逗号句号分隔开关、下划线转空格与自动换行开关、自动去重、标签分组（新建/编辑弹窗、成员互斥、自定义颜色、拖动排序、组间换行、整组隐藏）、分区折叠、词库直译或腾讯 Hy-MT2-1.8B GGUF 本地翻译、按路径加载图片、多路重路由节点（1-20 行直通并按类型自动命名），Plus 版支持输入时基于词库的标签联想。"
+description = "Interactive prompt tag editor: tag chips with hover weight/delete, double-click edit, press-and-drag reorder, click to disable tags, Tencent Hy-MT2-1.8B GGUF translation, load image from path, a multi reroute node (1-20 pass-through rows with type auto-naming), and a Plus variant with dataset-driven tag suggestions while typing."
 version = "1.7.0"
 license = { file = "LICENSE" }
 dependencies = []
