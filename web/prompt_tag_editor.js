@@ -2156,8 +2156,8 @@ function build(node, opts = {}) {
 
   // Wide enough for the toolbar row (label + three chip toggles + dataset
   // select) on one line.
-  if (node.size && node.size[0] < 600) {
-    node.setSize?.([600, node.size[1]]);
+  if (node.size && node.size[0] < 550) {
+    node.setSize?.([550, node.size[1]]);
   }
   requestAnimationFrame(() => fitNodeSize());
 }
