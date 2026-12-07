@@ -7,6 +7,8 @@ Interactive prompt/tag editor node for ComfyUI, with optional local translation 
 
 Built on the modern `comfy_api.latest` / `ComfyExtension` (V3) node API — requires a recent ComfyUI.
 
+![Prompt Tag Editor Plus](images/prompt-tag-editor-plus.png)
+
 ![KKMLMF-Nodes](images/kkmlmf-nodes.png)
 
 ## Features
