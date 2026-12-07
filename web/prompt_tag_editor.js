@@ -19,8 +19,8 @@ const STYLE = `
   padding:2px 8px; border:1px solid var(--border-color,#666); border-radius:4px;
   background:var(--comfy-input-bg,#303030); color:var(--input-text,#ccc); opacity:.55; }
 .pte-auto:hover { filter:brightness(1.2); opacity:.8; }
-.pte-auto:has(input:checked) { opacity:1; background:#fff3bf; color:#333;
-  border-color:#d8b64c; font-weight:600; }
+.pte-auto:has(input:checked) { opacity:1; background:rgb(5,216,255); color:#1a1a1a;
+  border-color:#05b0d6; font-weight:600; }
 .pte-auto:has(input:checked):hover { filter:none; }
 .pte-auto input { display:none; }
 .pte-lang { margin-left:auto; background:var(--comfy-input-bg,#222); color:var(--input-text,#ddd);
