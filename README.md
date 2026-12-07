@@ -31,6 +31,8 @@ Built on the modern `comfy_api.latest` / `ComfyExtension` (V3) node API — requ
 - **Auto dedup** toggle: when on, repeated tags are removed automatically
   (first occurrence wins); checking it cleans up existing duplicates at once
 - Group membership is exclusive: a tag can only belong to one group
+- **Custom group color**: pick a color in the group editor — it becomes the
+  background of the group chip and all member tags; persisted with the workflow
 - **Underscore → space** toggle: destructive — checking converts every `_` in
   the prompt and tag texts to a space for good; unchecking does not restore
 - **Extra separators** toggles: optionally split tags on the English period `.`

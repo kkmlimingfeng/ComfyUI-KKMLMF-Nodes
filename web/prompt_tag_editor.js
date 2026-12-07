@@ -123,6 +123,13 @@ const STYLE = `
   border:1px solid var(--border-color,#555); border-radius:4px; padding:5px 8px; outline:none; }
 .pte-gd-tag.pte-gd-lock { opacity:.35; cursor:not-allowed; text-decoration:line-through; }
 .pte-gd-tag.pte-gd-lock:hover { filter:none; border-color:var(--border-color,#666); }
+.pte-gd-color-row { display:flex; align-items:center; gap:6px; padding:0 12px 6px; font-size:12px; }
+.pte-gd-color { width:36px; height:24px; padding:0; border:1px solid var(--border-color,#555);
+  border-radius:4px; background:none; cursor:pointer; }
+.pte-gd-color:disabled { opacity:.3; cursor:default; }
+.pte-gd-color-clear { background:var(--comfy-input-bg,#333); color:var(--input-text,#ddd);
+  border:1px solid var(--border-color,#555); border-radius:3px; cursor:pointer;
+  font-size:11px; padding:1px 6px; }
 .pte-gd-hint { padding:0 12px 4px; font-size:11px; opacity:.5; }
 .pte-gd-list { flex:1; overflow-y:auto; padding:6px 12px; display:flex; flex-wrap:wrap;
   gap:5px; align-content:flex-start; min-height:80px; }
@@ -288,6 +295,29 @@ function fmtWeight(w) {
   return w.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
 }
 
+// Per-group custom background colors (persisted via node.properties as
+// {name: "#rrggbb"}), applied to the group chip and all member tags.
+function groupColors(node) {
+  return (node.properties && node.properties.pte_group_colors) || {};
+}
+
+function setGroupColor(node, name, color) {
+  if (!node.properties) node.properties = {};
+  const c = { ...(node.properties.pte_group_colors || {}) };
+  if (color) c[name] = String(color);
+  else delete c[name];
+  node.properties.pte_group_colors = c;
+}
+
+// Dark backgrounds get light text and vice versa (YIQ contrast heuristic).
+function readableTextColor(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+  if (!m) return "";
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  return ((r * 299 + g * 587 + b * 114) / 1000) >= 128 ? "#1a1a1a" : "#f5f5f5";
+}
+
 function serialize(tags, under = false) {
   // Group layout rule: a newline separates each group block from the tags
   // before it (",\n" — the comma survives, the line breaks). Ungrouped tags
@@ -378,6 +408,13 @@ function createTag(node, tag, index, translated) {
   if (csvUnmatched) el.classList.add("pte-untrans");
   else if (missing) el.classList.add("pte-missing");
   if (node.__pte.effDisabled(tag)) el.classList.add("pte-disabled");
+  // Custom group color: member tags share their group's background.
+  const gcolor = tag.group ? groupColors(node)[tag.group] : "";
+  if (gcolor) {
+    el.style.background = gcolor;
+    el.style.color = readableTextColor(gcolor);
+    el.style.borderColor = gcolor;
+  }
   el.textContent = label;
   el.title = csvUnmatched ? "无法翻译（词库中无对应词条）"
     : (missing ? "未翻译" : label);
@@ -1061,6 +1098,11 @@ function build(node, opts = {}) {
       <div class="pte-gd-dialog">
         <div class="pte-gd-title">${oldName ? "编辑分组" : "新建分组"}</div>
         <input class="pte-gd-name" type="text" placeholder="分组名">
+        <div class="pte-gd-color-row">
+          <span>组颜色</span>
+          <input type="color" class="pte-gd-color" value="#4a9eff" title="作为分组标签和组内标签的背景颜色">
+          <button class="pte-gd-color-clear" type="button">清除颜色</button>
+        </div>
         <div class="pte-gd-hint">单击标签加入 / 移出该组（已在其他分组的标签不可选）</div>
         <div class="pte-gd-list"></div>
         <div class="pte-gd-foot">
@@ -1075,6 +1117,24 @@ function build(node, opts = {}) {
     const nameInput = overlay.querySelector(".pte-gd-name");
     const list = overlay.querySelector(".pte-gd-list");
     nameInput.value = oldName || "";
+
+    // Custom group color: prefill the saved one (or the default), a 清除
+    // button reverts to the theme color.
+    const colorInput = overlay.querySelector(".pte-gd-color");
+    const colorClear = overlay.querySelector(".pte-gd-color-clear");
+    let colorCleared = false;
+    const savedColor = groupColors(node)[oldName] || "";
+    if (savedColor) colorInput.value = savedColor;
+    colorClear.addEventListener("click", () => {
+      colorCleared = true;
+      colorInput.disabled = true;
+      colorClear.textContent = "已清除";
+    });
+    colorInput.addEventListener("input", () => {
+      colorCleared = false;
+      colorInput.disabled = false;
+      colorClear.textContent = "清除颜色";
+    });
 
     // New group: start with nothing selected. Edit: preselect the members.
     const selected = new Set(oldName
@@ -1138,7 +1198,10 @@ function build(node, opts = {}) {
         if (hidden.delete(oldName)) hidden.add(name);
         node.properties = node.properties || {};
         node.properties.pte_hidden_groups = [...hidden];
+        // The custom color follows the rename too.
+        if (groupColors(node)[oldName]) setGroupColor(node, oldName, "");
       }
+      setGroupColor(node, name, colorCleared ? "" : colorInput.value);
       close();
       // Membership may have changed while the group is hidden: sync the box,
       // and apply the group layout (move the block to the end, newlines).
@@ -1155,6 +1218,7 @@ function build(node, opts = {}) {
       hidden.delete(oldName);
       node.properties = node.properties || {};
       node.properties.pte_hidden_groups = [...hidden];
+      setGroupColor(node, oldName, "");
       close();
       state.syncDisabledToText?.();
       state.render();
@@ -1180,6 +1244,13 @@ function build(node, opts = {}) {
       const chip = document.createElement("span");
       chip.className = "pte-group-chip" + (hidden.has(name) ? " pte-off" : "");
       chip.dataset.gname = name;
+      // Custom group color (picked in the group editor dialog).
+      const gcolor = groupColors(node)[name];
+      if (gcolor) {
+        chip.style.background = gcolor;
+        chip.style.color = readableTextColor(gcolor);
+        chip.style.borderColor = gcolor;
+      }
       chip.appendChild(document.createTextNode(name));
       const cnt = document.createElement("i");
       cnt.className = "pte-g-count";
