@@ -1382,6 +1382,27 @@ function build(node, opts = {}) {
   state.rebuildFromText = (text) => {
     const parsed = parsePrompt(text, sepOpts());
     const old = state.tags;
+    // Carry translations / groups (and popup weights that never reached the
+    // text) over from the old tag instances, matched by ORDER + text so
+    // duplicate tags keep their own metadata. Without this, every keystroke
+    // in the prompt box would wipe groups and translations.
+    const pool = new Map(); // display text -> [old tags in order]
+    for (const t of old) {
+      const k = eff(t.text).trim();
+      if (!k) continue;
+      if (!pool.has(k)) pool.set(k, []);
+      pool.get(k).push(t);
+    }
+    for (const p of parsed) {
+      const arr = pool.get(eff(p.text).trim());
+      const src = arr && arr.length ? arr.shift() : null;
+      if (!src) continue;
+      p.translation = src.translation || "";
+      p.group = src.group || "";
+      if (Math.abs(p.weight - 1) < 1e-6 && Math.abs(src.weight - 1) >= 1e-6) {
+        p.weight = src.weight;
+      }
+    }
     // Compare in display form: tags keep raw text (underscores) while the
     // textarea shows the converted form when the toggle is on.
     const parsedTexts = new Set(parsed.map(p => eff(p.text).trim()));
