@@ -121,6 +121,8 @@ const STYLE = `
 .pte-gd-name { margin:10px 12px 4px; box-sizing:border-box; width:calc(100% - 24px);
   background:var(--comfy-input-bg,#151515); color:var(--input-text,#ddd);
   border:1px solid var(--border-color,#555); border-radius:4px; padding:5px 8px; outline:none; }
+.pte-gd-tag.pte-gd-lock { opacity:.35; cursor:not-allowed; text-decoration:line-through; }
+.pte-gd-tag.pte-gd-lock:hover { filter:none; border-color:var(--border-color,#666); }
 .pte-gd-hint { padding:0 12px 4px; font-size:11px; opacity:.5; }
 .pte-gd-list { flex:1; overflow-y:auto; padding:6px 12px; display:flex; flex-wrap:wrap;
   gap:5px; align-content:flex-start; min-height:80px; }
@@ -579,7 +581,14 @@ function createTag(node, tag, index, translated) {
   if (groupInput) {
     groupInput.value = tag.group || "";
     groupInput.addEventListener("input", e => {
-      tag.group = e.target.value.trim();
+      const v = e.target.value.trim();
+      // Group membership is exclusive: refuse switching to another group's
+      // name (clearing the field removes the tag from its group).
+      if (v && tag.group && tag.group !== v) {
+        e.target.value = tag.group;
+        return;
+      }
+      tag.group = v;
       node.__pte.renderGroups?.();
       node.__pte.syncDisabledToText?.();
       node.__pte.syncText();
@@ -873,8 +882,10 @@ function build(node, opts = {}) {
         <div class="pte-label">原始提示词</div>
         <label class="pte-auto" title="开启后，提示词中的所有下划线会替换成空格（取消勾选不会还原）">
           <input type="checkbox" class="pte-under-check" checked>下划线转空格</label>
+        <label class="pte-auto" title="开启后，自动移除重复的标签（保留第一个）">
+          <input type="checkbox" class="pte-dedup-check">自动去重</label>
         <label class="pte-auto pte-fmt-wrap" title="开启后，编辑标签会自动重排逗号和空格；取消勾选后保持当前排版（不会还原之前的格式）">
-          <input type="checkbox" class="pte-fmt-check">自动调换行</label>
+          <input type="checkbox" class="pte-fmt-check">自动换行</label>
         <select class="pte-ds-select" style="display:none" title="联想数据集（输入时匹配的词库）"></select>
       </div>
       <textarea class="pte-textarea" rows="3" placeholder="1girl, long hair, blue eyes, white dress..."></textarea>
@@ -954,6 +965,7 @@ function build(node, opts = {}) {
     lang: root.querySelector(".pte-lang"),
     groups: root.querySelector(".pte-groups"),
     underCheck: root.querySelector(".pte-under-check"),
+    dedupCheck: root.querySelector(".pte-dedup-check"),
     fmtCheck: root.querySelector(".pte-fmt-check"),
     fmtWrap: root.querySelector(".pte-fmt-wrap"),
     sepDot: root.querySelector(".pte-sep-dot-check"),
@@ -973,7 +985,7 @@ function build(node, opts = {}) {
 
   // The original editor has no dataset picker: the CSV lookup option only
   // exists on Plus, and the default is model translation ("Chinese").
-  // "自动调换行" is a Plus-only toggle too.
+  // "自动换行" is a Plus-only toggle too.
   if (!opts.suggest) {
     state.lang.querySelector(`option[value="${CSS.escape(CSV_LANG)}"]`)?.remove();
     state.lang.value = "Chinese";
@@ -1017,6 +1029,25 @@ function build(node, opts = {}) {
   };
   const effDisabled = (t) => !!t.disabled || (!!t.group && hiddenGroups().has(t.group));
   state.effDisabled = effDisabled;
+
+  // Auto-dedup: remove repeated tags (same word, underscores/space
+  // equivalent), keeping the first occurrence. Disabled tags are anchors and
+  // stay untouched. Honors the 自动去重 toggle (default off, persisted).
+  const dedupKey = (t) => String(t.text || "").replace(/_/g, " ").trim();
+  const dedupFilter = (tags) => {
+    if (!state.dedupCheck?.checked) return tags;
+    const seen = new Set();
+    const out = [];
+    for (const t of tags) {
+      if (effDisabled(t)) { out.push(t); continue; }
+      const k = dedupKey(t);
+      if (k && seen.has(k)) continue;
+      if (k) seen.add(k);
+      out.push(t);
+    }
+    return out;
+  };
+  state.dedupFilter = dedupFilter;
   const activeTags = () => state.tags.filter(t => !effDisabled(t));
 
   // Group editor dialog: pick a name and the member tags in one place.
@@ -1030,7 +1061,7 @@ function build(node, opts = {}) {
       <div class="pte-gd-dialog">
         <div class="pte-gd-title">${oldName ? "编辑分组" : "新建分组"}</div>
         <input class="pte-gd-name" type="text" placeholder="分组名">
-        <div class="pte-gd-hint">单击标签加入 / 移出该组</div>
+        <div class="pte-gd-hint">单击标签加入 / 移出该组（已在其他分组的标签不可选）</div>
         <div class="pte-gd-list"></div>
         <div class="pte-gd-foot">
           ${oldName ? `<button class="pte-gd-del" type="button">删除分组</button>` : `<span style="flex:1"></span>`}
@@ -1052,10 +1083,16 @@ function build(node, opts = {}) {
     for (const t of state.tags) {
       const chip = document.createElement("span");
       const text = under() ? String(t.text || "").replace(/_/g, " ") : String(t.text || "");
-      chip.className = "pte-gd-tag" + (t.disabled ? " pte-dis" : "");
+      // Group membership is exclusive: a tag already in ANOTHER group cannot
+      // be selected here (it must be removed from that group first).
+      const locked = !!(t.group && t.group !== oldName);
+      chip.className = "pte-gd-tag" + (t.disabled ? " pte-dis" : "") +
+        (locked ? " pte-gd-lock" : "");
       chip.textContent = text || "(空)";
+      if (locked) chip.title = `已在分组「${t.group}」中，不能同时加入其他分组`;
       if (selected.has(t.id)) chip.classList.add("on");
       chip.addEventListener("click", () => {
+        if (locked) return;
         if (selected.has(t.id)) selected.delete(t.id);
         else selected.add(t.id);
         chip.classList.toggle("on", selected.has(t.id));
@@ -1372,7 +1409,7 @@ function build(node, opts = {}) {
   };
   state.setDisplay = setDisplay;
 
-  // "自动调换行"（仅 Plus）：开启时标签操作会把规范化文本写回提示词输入框；
+  // "自动换行"（仅 Plus）：开启时标签操作会把规范化文本写回提示词输入框；
   // 关闭后不再重写输入框——当前是什么样就保持什么样（破坏性，取消不还原）。
   const autoFormat = () => !state.fmtCheck || state.fmtCheck.checked;
 
@@ -1380,7 +1417,7 @@ function build(node, opts = {}) {
   const sepOpts = () => ({ dot: !!state.sepDot?.checked, cn: !!state.sepCn?.checked });
   state.sepOpts = sepOpts;
 
-  // Rewrite the prompt box when the "自动调换行" toggle turns ON (canonical
+  // Rewrite the prompt box when the "自动换行" toggle turns ON (canonical
   // serialization). Turning it OFF keeps the current text untouched.
   const redrawPrompt = () => {
     if (autoFormat()) {
@@ -1569,7 +1606,7 @@ function build(node, opts = {}) {
   // Re-typing the same text re-enables a disabled tag (its anchor is then
   // dropped in favour of the parsed copy at the typed position).
   state.rebuildFromText = (text) => {
-    const parsed = parsePrompt(text, sepOpts());
+    let parsed = parsePrompt(text, sepOpts());
     const old = state.tags;
     // Carry translations / groups (and popup weights that never reached the
     // text) over from the old tag instances, matched by ORDER + text so
@@ -1592,6 +1629,9 @@ function build(node, opts = {}) {
         p.weight = src.weight;
       }
     }
+    // Auto-dedup: drop repeated words (the first one wins) before the
+    // disabled-tag anchors are computed.
+    parsed = dedupFilter(parsed);
     // Compare in display form: tags keep raw text (underscores) while the
     // textarea shows the converted form when the toggle is on.
     const parsedTexts = new Set(parsed.map(p => eff(p.text).trim()));
@@ -1774,6 +1814,27 @@ function build(node, opts = {}) {
     }, delay);
   };
   state.scheduleAuto = scheduleAuto;
+
+  // ---- auto dedup toggle ----------------------------------------------------
+  // When checked, repeated words are removed automatically (typing, paste,
+  // suggestion inserts) and checking it removes existing duplicates at once.
+  // Default off; the choice persists via node.properties.
+  const dedupCheck = state.dedupCheck;
+  dedupCheck.checked = node.properties?.pte_dedup ?? false;
+  dedupCheck?.addEventListener("change", () => {
+    node.properties = node.properties || {};
+    node.properties.pte_dedup = dedupCheck.checked;
+    if (dedupCheck.checked) {
+      const before = state.tags.length;
+      state.tags = state.dedupFilter(state.tags);
+      if (state.tags.length !== before) {
+        if (autoFormat()) redrawPrompt();
+        else state.syncDisabledToText?.();
+      }
+    }
+    state.render();
+    scheduleAuto(900);
+  });
 
   // ---- underscore → space toggle -----------------------------------------
   // Destructive: when checked, every underscore in the prompt and in the tag
@@ -2001,6 +2062,7 @@ function build(node, opts = {}) {
     if (state.sepDot) state.sepDot.checked = this.properties?.pte_sep_dot ?? true;
     if (state.sepCn) state.sepCn.checked = this.properties?.pte_sep_cn === true;
     if (underCheck) underCheck.checked = this.properties?.pte_under ?? true;
+    if (state.dedupCheck) state.dedupCheck.checked = this.properties?.pte_dedup ?? false;
     applyFolds();
     resyncFromNative();
     state.applyDataset?.();
