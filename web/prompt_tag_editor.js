@@ -844,7 +844,7 @@ function build(node, opts = {}) {
         <label class="pte-auto" title="开启后，提示词中的所有下划线会替换成空格（取消勾选不会还原）">
           <input type="checkbox" class="pte-under-check">下划线转空格</label>
         <label class="pte-auto pte-fmt-wrap" title="开启后，编辑标签会自动重排逗号和空格；取消勾选后保持当前排版（不会还原之前的格式）">
-          <input type="checkbox" class="pte-fmt-check" checked>自动调整格式</label>
+          <input type="checkbox" class="pte-fmt-check" checked>自动调换行</label>
         <select class="pte-ds-select" style="display:none" title="联想数据集（输入时匹配的词库）"></select>
       </div>
       <textarea class="pte-textarea" rows="3" placeholder="1girl, long hair, blue eyes, white dress..."></textarea>
@@ -943,7 +943,7 @@ function build(node, opts = {}) {
 
   // The original editor has no dataset picker: the CSV lookup option only
   // exists on Plus, and the default is model translation ("Chinese").
-  // "自动调整格式" is a Plus-only toggle too.
+  // "自动调换行" is a Plus-only toggle too.
   if (!opts.suggest) {
     state.lang.querySelector(`option[value="${CSS.escape(CSV_LANG)}"]`)?.remove();
     state.lang.value = "Chinese";
@@ -1239,7 +1239,7 @@ function build(node, opts = {}) {
   };
   state.setDisplay = setDisplay;
 
-  // "自动调整格式"（仅 Plus）：开启时标签操作会把规范化文本写回提示词输入框；
+  // "自动调换行"（仅 Plus）：开启时标签操作会把规范化文本写回提示词输入框；
   // 关闭后不再重写输入框——当前是什么样就保持什么样（破坏性，取消不还原）。
   const autoFormat = () => !state.fmtCheck || state.fmtCheck.checked;
 
@@ -1247,7 +1247,7 @@ function build(node, opts = {}) {
   const sepOpts = () => ({ dot: !!state.sepDot?.checked, cn: !!state.sepCn?.checked });
   state.sepOpts = sepOpts;
 
-  // Rewrite the prompt box when the "自动调整格式" toggle turns ON (canonical
+  // Rewrite the prompt box when the "自动调换行" toggle turns ON (canonical
   // serialization). Turning it OFF keeps the current text untouched.
   const redrawPrompt = () => {
     if (autoFormat()) {

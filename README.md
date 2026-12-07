@@ -24,9 +24,10 @@ Built on the modern `comfy_api.latest` / `ComfyExtension` (V3) node API — requ
   it unloads the translation model; tags with no dataset entry show red
   "untranslatable". The original node always uses the translation model
   (default: Chinese)
-- **Auto format** toggle (Plus node): when on, tag edits rewrite the prompt box
+- **Auto reflow** toggle (Plus node): when on, tag edits rewrite the prompt box
   with normalized comma/spacing; when off the current text is left untouched —
-  the change is destructive (no way back to a former format)
+  the change is destructive (no way back to a former format). The CSV /
+  separator / underscore toggles are independent of it and always apply
 - **Underscore → space** toggle: destructive — checking converts every `_` in
   the prompt and tag texts to a space for good; unchecking does not restore
 - **Extra separators** toggles: optionally split tags on the English period `.`
