@@ -240,7 +240,11 @@ function parsePrompt(text, sep = null) {
 
     if (depth === 0 && isSepChar(ch, sep)) {
       const s = buf.trim();
-      if (s) result.push(parseTag(s));
+      if (s) {
+        const tag = parseTag(s);
+        tag.slice = s; // as-typed chunk, for surgical cut/insert
+        result.push(tag);
+      }
       buf = "";
     } else {
       buf += ch;
@@ -248,7 +252,11 @@ function parsePrompt(text, sep = null) {
   }
 
   const s = buf.trim();
-  if (s) result.push(parseTag(s));
+  if (s) {
+    const tag = parseTag(s);
+    tag.slice = s;
+    result.push(tag);
+  }
   return result;
 }
 
@@ -467,6 +475,9 @@ function createTag(node, tag, index, translated) {
     // box is updated in place (no re-render) so a fast double-click still
     // lands on the same element and the edit prompt keeps working.
     tag.disabled = !tag.disabled;
+    // Keep the prompt box in sync when formatting is off: cut the tag's
+    // slice out on disable, put it back on re-enable.
+    pte.syncDisabledToText?.();
     for (const box of [pte.original, pte.translated]) {
       const twin = box.querySelector(`.pte-tag[data-uid="${tag.id}"]`);
       if (twin) twin.classList.toggle("pte-disabled", !!node.__pte.effDisabled(tag));
@@ -542,6 +553,7 @@ function createTag(node, tag, index, translated) {
     groupInput.addEventListener("input", e => {
       tag.group = e.target.value.trim();
       node.__pte.renderGroups?.();
+      node.__pte.syncDisabledToText?.();
       node.__pte.syncText();
     });
   }
@@ -551,6 +563,8 @@ function createTag(node, tag, index, translated) {
     const pte = node.__pte;
     const i = pte.tags.indexOf(tag);
     if (i >= 0) pte.tags.splice(i, 1);
+    // Cut the deleted tag's slice out of the prompt box (format off).
+    pte.syncDisabledToText?.(tag);
     pte.render();
   });
 
@@ -1015,6 +1029,8 @@ function build(node, opts = {}) {
         node.properties.pte_hidden_groups = [...hidden];
       }
       close();
+      // Membership may have changed while the group is hidden: sync the box.
+      state.syncDisabledToText?.();
       state.render();
     });
 
@@ -1028,6 +1044,7 @@ function build(node, opts = {}) {
       node.properties = node.properties || {};
       node.properties.pte_hidden_groups = [...hidden];
       close();
+      state.syncDisabledToText?.();
       state.render();
     });
 
@@ -1086,6 +1103,9 @@ function build(node, opts = {}) {
         if (h.has(name)) h.delete(name); else h.add(name);
         node.properties = node.properties || {};
         node.properties.pte_hidden_groups = [...h];
+        // Cut the group's slices out of the prompt box on hide (format off),
+        // put them back on show.
+        state.syncDisabledToText?.();
         state.render();
       });
       row.appendChild(chip);
@@ -1217,6 +1237,118 @@ function build(node, opts = {}) {
     if (autoFormat()) {
       setDisplay(serialize(activeTags(), under()) +
         trailingSeparator(state.prompt.value, sepOpts()));
+    }
+  };
+
+  // ---- surgical text edits (format off) ------------------------------------
+  // Disabling / enabling / deleting a tag, or hiding / showing a group, cuts
+  // the affected tag's as-typed slice (plus one separator) out of the prompt
+  // box — or puts it back — without reformatting the rest of the text.
+  // With format off the textarea is the source of truth, so this edits it in
+  // place instead of rewriting it canonically.
+  const SEPS = "[,，。．]";
+  // parsePrompt records each tag's as-typed slice so the exact chunk can be
+  // cut later / put back on re-enable.
+  const locateSlices = (text) => {
+    let pos = 0;
+    const locs = new Map();
+    for (const t of state.tags) {
+      const slice = String(t.slice || t.text || "");
+      if (!slice) continue;
+      const i = text.indexOf(slice, pos);
+      if (i < 0) continue;
+      locs.set(t, { start: i, end: i + slice.length });
+      pos = i + slice.length;
+    }
+    return locs;
+  };
+
+  const cutSpan = (text, start, end) => {
+    let s = start, e = end;
+    const after = text.slice(e).match(new RegExp(`^${SEPS}\\s*`));
+    if (after) e += after[0].length;
+    else {
+      const before = text.slice(0, s).match(new RegExp(`\\s*${SEPS}$`));
+      if (before) s -= before[0].length;
+    }
+    return text.slice(0, s) + text.slice(e);
+  };
+
+  // Whole-slice search: the match must sit between separators / brackets so a
+  // short tag name never eats a piece of a longer neighbor.
+  const findStandalone = (text, s) => {
+    let pos = 0;
+    for (;;) {
+      const i = text.indexOf(s, pos);
+      if (i < 0) return -1;
+      const before = i === 0 || /[\s,，。．({\[]/.test(text[i - 1]);
+      const after = i + s.length >= text.length || /[\s,，。．)}\]]/.test(text[i + s.length]);
+      if (before && after) return i;
+      pos = i + 1;
+    }
+  };
+
+  const cutTagFromText = (text, tag) => {
+    const s = String(tag.text || "").trim();
+    const w = Number(tag.weight) || 1;
+    const cands = [];
+    if (Math.abs(w - 1) >= 1e-6) cands.push(`(${s}:${fmtWeight(w)})`);
+    if (Math.abs(w - 1.1) < 1e-6) cands.push(`(${s})`);
+    if (Math.abs(w - 1.21) < 1e-6) cands.push(`((${s}))`);
+    if (tag.slice) cands.push(String(tag.slice));
+    cands.push(s);
+    for (const cand of cands) {
+      if (!cand) continue;
+      const i = cand === String(tag.slice) ? text.indexOf(cand) : findStandalone(text, cand);
+      if (i >= 0) return cutSpan(text, i, i + cand.length);
+    }
+    return null;
+  };
+
+  const insertTagIntoText = (text, tag) => {
+    const slice = String(tag.slice || tag.text || "").trim();
+    if (!slice) return text;
+    const locs = locateSlices(text);
+    const idx = state.tags.indexOf(tag);
+    // After the previous tag (consuming its trailing separator) — this puts
+    // the slice back at its original spot.
+    for (let i = idx - 1; i >= 0; i--) {
+      const loc = locs.get(state.tags[i]);
+      if (!loc) continue;
+      let end = loc.end;
+      const m = text.slice(end).match(new RegExp(`^\\s*${SEPS}\\s*`));
+      if (m) end += m[0].length;
+      return text.slice(0, end) + slice + text.slice(end);
+    }
+    // Before the next tag.
+    for (let i = idx + 1; i < state.tags.length; i++) {
+      const loc = locs.get(state.tags[i]);
+      if (!loc) continue;
+      return text.slice(0, loc.start) + slice + ", " + text.slice(loc.start);
+    }
+    const trimmed = text.replace(/\s+$/, "");
+    return trimmed + (new RegExp(`${SEPS}$`).test(trimmed) ? " " : ", ") + slice;
+  };
+
+  state.syncDisabledToText = (removedTag) => {
+    if (autoFormat()) return; // format on: syncText rewrites canonically
+    let text = String(state.prompt.value ?? "");
+    if (!text) return;
+    // 1) Tags that just became visible but are missing from the text: insert.
+    for (const t of state.tags) {
+      if (effDisabled(t) || locateSlices(text).has(t)) continue;
+      text = insertTagIntoText(text, t);
+    }
+    // 2) Disabled / group-hidden / just-deleted tags present in the text: cut.
+    const gone = state.tags.filter(t => effDisabled(t));
+    if (removedTag) gone.push(removedTag);
+    for (const t of gone) {
+      const next = cutTagFromText(text, t);
+      if (next !== null) text = next;
+    }
+    if (text !== state.prompt.value) {
+      setPromptText(text);
+      state.lastDisplay = text;
     }
   };
 
