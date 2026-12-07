@@ -11,7 +11,18 @@ const STYLE = `
 .pte-label { font-weight:600; margin:6px 0 3px; }
 .pte-row { display:flex; align-items:center; gap:6px; margin:6px 0 3px; }
 .pte-row .pte-label { margin:0; }
-.pte-auto { display:flex; align-items:center; gap:3px; font-size:12px; opacity:.85; cursor:pointer; }
+/* Toggle buttons styled like tag chips: dim chip when off, yellow tag-style
+   chip when on (saves a lot of space vs. checkbox + label). The native
+   checkbox stays in the DOM for the JS wiring but is not rendered. */
+.pte-auto { display:inline-flex; align-items:center; font-size:12px; cursor:pointer;
+  user-select:none; -webkit-user-select:none; white-space:nowrap;
+  padding:2px 8px; border:1px solid var(--border-color,#666); border-radius:4px;
+  background:var(--comfy-input-bg,#303030); color:var(--input-text,#ccc); opacity:.55; }
+.pte-auto:hover { filter:brightness(1.2); opacity:.8; }
+.pte-auto:has(input:checked) { opacity:1; background:#fff3bf; color:#333;
+  border-color:#d8b64c; font-weight:600; }
+.pte-auto:has(input:checked):hover { filter:none; }
+.pte-auto input { display:none; }
 .pte-lang { margin-left:auto; background:var(--comfy-input-bg,#222); color:var(--input-text,#ddd);
   border:1px solid var(--border-color,#444); border-radius:5px; padding:2px 4px; }
 .pte-translate { background:var(--comfy-input-bg,#333); color:var(--input-text,#ddd);
