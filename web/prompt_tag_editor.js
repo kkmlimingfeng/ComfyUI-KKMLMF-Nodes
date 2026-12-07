@@ -436,6 +436,9 @@ function createTag(node, tag, index, translated) {
       if (to !== from && to >= 0) {
         const [item] = pte.tags.splice(from, 1);
         pte.tags.splice(to, 0, item);
+        // Reorder the prompt box too when formatting is off (the alignment
+        // rebuild moves each tag's as-typed slice to its new position).
+        pte.syncDisabledToText?.();
         pte.render();
       }
     }
@@ -1340,9 +1343,11 @@ function build(node, opts = {}) {
         if (!slice) continue;
         sepAfter = ", ";
       }
-      // A re-inserted slice needs a separator before it (a parsed slice
-      // inherits the separator the previous emitted slice carried).
-      if (!first && info === null && !/[\s,，。．]$/.test(out)) out += ", ";
+      // Ensure a separator between consecutive emitted slices: a parsed
+      // slice inherits the separator the previous emitted slice carried;
+      // re-inserted slices and slices moved to a position whose predecessor
+      // was the original last slice (sepAfter "") need one added.
+      if (!first && !/[\s,，。．]$/.test(out)) out += ", ";
       out += slice + sepAfter;
       first = false;
     }
