@@ -91,6 +91,9 @@ const STYLE = `
 /* ---- tag groups ---- */
 .pte-groups { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin:3px 0; }
 .pte-groups:empty { display:none; }
+.pte-group-chip { user-select:none; -webkit-user-select:none; touch-action:none; }
+.pte-group-chip.pte-g-dragging { opacity:.45; }
+.pte-group-chip.pte-g-ins { outline:2px solid #4a9eff; outline-offset:1px; }
 .pte-group-chip { display:inline-flex; align-items:center; gap:4px; padding:1px 7px;
   border:1px solid var(--border-color,#666); border-radius:4px;
   background:var(--comfy-input-bg,#303030); color:var(--input-text,#ddd);
@@ -284,19 +287,41 @@ function fmtWeight(w) {
 }
 
 function serialize(tags, under = false) {
-  return tags.map(t => {
+  // Group layout rule: a newline separates each group block from the tags
+  // before it (",\n" — the comma survives, the line breaks). Ungrouped tags
+  // and members of one group stay joined with ", ".
+  let out = "";
+  let lastGroup = null;
+  for (const t of tags) {
     let s = (t.text || "").trim();
     if (under) s = s.replace(/_/g, " ");
-    if (!s || t.disabled) return "";
+    if (!s || t.disabled) continue;
     const w = Number(t.weight ?? 1);
-    return Math.abs(w - 1) < 1e-6 ? s : `(${s}:${fmtWeight(w)})`;
-  }).filter(Boolean).join(", ");
+    const piece = Math.abs(w - 1) < 1e-6 ? s : `(${s}:${fmtWeight(w)})`;
+    const g = t.group || null;
+    if (!out) out = piece;
+    else if (g && g !== lastGroup) out += ",\n" + piece;
+    else out += ", " + piece;
+    lastGroup = g;
+  }
+  return out;
 }
 
 function serializeTranslations(tags, extraOff = null) {
-  return tags.filter(t => !t.disabled && !(extraOff && extraOff(t)))
-    .map(t => (t.translation || "").trim())
-    .filter(Boolean).join(", ");
+  // Same group-boundary newlines as serialize().
+  let out = "";
+  let lastGroup = null;
+  for (const t of tags) {
+    if (t.disabled || (extraOff && extraOff(t))) continue;
+    const s = (t.translation || "").trim();
+    if (!s) continue;
+    const g = t.group || null;
+    if (!out) out = s;
+    else if (g && g !== lastGroup) out += ",\n" + s;
+    else out += ", " + s;
+    lastGroup = g;
+  }
+  return out;
 }
 
 // If the raw text ends with an ENABLED separator (at bracket depth 0), keep
@@ -558,6 +583,11 @@ function createTag(node, tag, index, translated) {
       node.__pte.renderGroups?.();
       node.__pte.syncDisabledToText?.();
       node.__pte.syncText();
+    });
+    // Finishing the group name (blur/Enter) applies the group layout rule:
+    // the whole group moves to the end with a newline before it.
+    groupInput.addEventListener("change", e => {
+      if (e.target.value.trim()) node.__pte.applyGroupLayout?.();
     });
   }
 
@@ -957,6 +987,34 @@ function build(node, opts = {}) {
   // while keeping their own enabled state. Hidden groups persist via
   // node.properties.
   const hiddenGroups = () => new Set(node.properties?.pte_hidden_groups || []);
+
+  // Group chips display order (persisted): saved order first (filtered to
+  // groups that still exist), then any new groups by first appearance.
+  const groupOrder = () => {
+    const saved = Array.isArray(node.properties?.pte_group_order)
+      ? node.properties.pte_group_order : [];
+    const present = [...new Set(state.tags.map(t => t.group).filter(Boolean))];
+    const ordered = saved.filter(n => present.includes(n));
+    for (const n of present) if (!ordered.includes(n)) ordered.push(n);
+    return ordered;
+  };
+  const saveGroupOrder = (order) => {
+    node.properties = node.properties || {};
+    node.properties.pte_group_order = [...order];
+  };
+
+  // Group layout rule: ungrouped tags keep their order at the front, then
+  // every group forms one contiguous block at the end, blocks ordered by the
+  // group chips (left to right). Stable: members keep their relative order.
+  const arrangeGroups = () => {
+    const order = groupOrder();
+    const rank = new Map(order.map((n, i) => [n, i]));
+    const key = (t) => (t.group && rank.has(t.group)) ? rank.get(t.group) : -1;
+    state.tags = state.tags
+      .map((t, i) => [t, i])
+      .sort((a, b) => (key(a[0]) - key(b[0])) || (a[1] - b[1]))
+      .map((p) => p[0]);
+  };
   const effDisabled = (t) => !!t.disabled || (!!t.group && hiddenGroups().has(t.group));
   state.effDisabled = effDisabled;
   const activeTags = () => state.tags.filter(t => !effDisabled(t));
@@ -1045,8 +1103,9 @@ function build(node, opts = {}) {
         node.properties.pte_hidden_groups = [...hidden];
       }
       close();
-      // Membership may have changed while the group is hidden: sync the box.
-      state.syncDisabledToText?.();
+      // Membership may have changed while the group is hidden: sync the box,
+      // and apply the group layout (move the block to the end, newlines).
+      state.applyGroupLayout?.();
       state.render();
     });
 
@@ -1077,11 +1136,13 @@ function build(node, opts = {}) {
     newBtn.title = "新建分组并选择成员标签";
     newBtn.addEventListener("click", () => openGroupDialog(""));
     row.appendChild(newBtn);
-    const names = [...new Set(state.tags.map(t => t.group).filter(Boolean))];
+    // Chips render in the persisted group order (the drag order).
+    const names = groupOrder();
     const hidden = hiddenGroups();
     for (const name of names) {
       const chip = document.createElement("span");
       chip.className = "pte-group-chip" + (hidden.has(name) ? " pte-off" : "");
+      chip.dataset.gname = name;
       chip.appendChild(document.createTextNode(name));
       const cnt = document.createElement("i");
       cnt.className = "pte-g-count";
@@ -1113,8 +1174,79 @@ function build(node, opts = {}) {
         state.render();
       });
       chip.append(edit, del);
-      chip.title = "点击显示 / 隐藏该组标签";
+      chip.title = "点击显示 / 隐藏该组标签；长按拖动调整组顺序";
+      // Long-press (~350ms) starts a chip drag to reorder the group blocks;
+      // a plain click still toggles show/hide.
+      let pressTimer = 0;
+      let dragging = false;
+      let dragged = false;
+      let sx = 0;
+      let sy = 0;
+      chip.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        sx = e.clientX;
+        sy = e.clientY;
+        dragging = false;
+        dragged = false;
+        pressTimer = setTimeout(() => {
+          dragging = true;
+          chip.classList.add("pte-g-dragging");
+          try { chip.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+        }, 350);
+      });
+      chip.addEventListener("pointermove", (e) => {
+        if (!dragging) {
+          // Finger moved before the long-press fired: cancel the press.
+          if (Math.hypot(e.clientX - sx, e.clientY - sy) > 8) clearTimeout(pressTimer);
+          return;
+        }
+        e.preventDefault();
+        const el = document.elementFromPoint(e.clientX, e.clientY);
+        const target = el?.closest?.(".pte-group-chip");
+        row.querySelectorAll(".pte-g-ins").forEach(x => x.classList.remove("pte-g-ins"));
+        if (target && target !== chip) target.classList.add("pte-g-ins");
+        chip.__pteDrop = (target && target !== chip) ? target : null;
+        chip.__pteDropEnd = !target && el?.closest?.(".pte-groups") ? true : false;
+      });
+      chip.addEventListener("pointerup", () => {
+        clearTimeout(pressTimer);
+        if (!dragging) return;
+        dragging = false;
+        dragged = true;
+        chip.classList.remove("pte-g-dragging");
+        row.querySelectorAll(".pte-g-ins").forEach(x => x.classList.remove("pte-g-ins"));
+        const target = chip.__pteDrop;
+        const end = chip.__pteDropEnd;
+        chip.__pteDrop = null;
+        chip.__pteDropEnd = false;
+        const order = groupOrder();
+        const from = order.indexOf(name);
+        if (target) {
+          const toName = target.dataset.gname;
+          const to = order.indexOf(toName);
+          if (from >= 0 && to >= 0 && from !== to) {
+            order.splice(from, 1);
+            order.splice(order.indexOf(toName), 0, name);
+            saveGroupOrder(order);
+            state.applyGroupLayout?.();
+            state.render();
+          }
+        } else if (end && from >= 0 && from !== order.length - 1) {
+          order.splice(from, 1);
+          order.push(name);
+          saveGroupOrder(order);
+          state.applyGroupLayout?.();
+          state.render();
+        }
+      });
+      chip.addEventListener("pointercancel", () => {
+        clearTimeout(pressTimer);
+        dragging = false;
+        chip.classList.remove("pte-g-dragging");
+        row.querySelectorAll(".pte-g-ins").forEach(x => x.classList.remove("pte-g-ins"));
+      });
       chip.addEventListener("click", () => {
+        if (dragged) return; // a drag ending over the chip is not a click
         const h = hiddenGroups();
         if (h.has(name)) h.delete(name); else h.add(name);
         node.properties = node.properties || {};
@@ -1256,6 +1388,17 @@ function build(node, opts = {}) {
     }
   };
 
+  // Group layout application: sort the tags per the layout rule, persist the
+  // chip order, then sync the prompt box — canonical rewrite (which carries
+  // the group newlines via serialize) when 自动调换行 is on, alignment rebuild
+  // (which inserts the group newlines itself) when off.
+  state.applyGroupLayout = () => {
+    arrangeGroups();
+    saveGroupOrder(groupOrder());
+    if (autoFormat()) redrawPrompt();
+    else state.syncDisabledToText?.();
+  };
+
   // ---- surgical text edits (format off) ------------------------------------
   // Disabling / enabling / deleting a tag, or hiding / showing a group,
   // updates the prompt box in place: the as-typed slice of every affected tag
@@ -1338,6 +1481,7 @@ function build(node, opts = {}) {
     const disp = (s) => (under() ? String(s || "").replace(/_/g, " ") : String(s || ""));
     let out = "";
     let first = true;
+    let lastGroup = null;
     for (const t of state.tags) {
       if (effDisabled(t)) continue;
       const info = outSlice.get(t);
@@ -1361,12 +1505,19 @@ function build(node, opts = {}) {
         }
         sepAfter = ", ";
       }
+      // Group boundary: break the line before a new group block unless the
+      // text already ends with a newline there.
+      const g = t.group || null;
+      if (g && g !== lastGroup && !first && !/\n$/.test(out)) {
+        out = out.replace(/[ \t]+$/, "") + "\n";
+      }
       // Ensure a separator between consecutive emitted slices: a parsed
       // slice inherits the separator the previous emitted slice carried;
       // re-inserted slices and slices moved to a position whose predecessor
       // was the original last slice (sepAfter "") need one added.
       if (!first && !/[\s,，。．]$/.test(out)) out += ", ";
       out += slice + sepAfter;
+      lastGroup = g;
       first = false;
     }
 
@@ -1755,9 +1906,13 @@ function build(node, opts = {}) {
       ? saved.filter(t => t && typeof t === "object" &&
           !t.disabled && !(t.group && hidden.has(t.group)))
       : [];
+    // Compare with group-boundary newlines flattened out: the serialized
+    // form breaks lines between group blocks while the prompt text may or
+    // may not carry them.
+    const flat = (s) => String(s).replace(/\n/g, " ");
     if (Array.isArray(saved) &&
-        serialize(savedActive, under()) ===
-        serialize(parsePrompt(text, sepOpts()), under())) {
+        flat(serialize(savedActive, under())) ===
+        flat(serialize(parsePrompt(text, sepOpts()), under()))) {
       // tags_state matches the prompt text: restore the full editor state
       // (order, weights, translations and disabled flags). `text` holds the
       // tag body WITHOUT weight wrapping (weights live in the weight field) —
@@ -1795,6 +1950,17 @@ function build(node, opts = {}) {
     state.prompt.value = text;
     state.suppressInput = false;
     state.lastDisplay = state.prompt.value;
+    // Migrate groups created before this feature (or by other means) to the
+    // layout rule: each group as one block at the end, chips left→right, a
+    // newline before each block. The canonical serializer carries the
+    // newlines, so this works with 自动调换行 on or off.
+    if (state.tags.some(t => t.group)) {
+      arrangeGroups();
+      saveGroupOrder(groupOrder());
+      state.prompt.value = serialize(
+        state.tags.filter(t => !effDisabled(t)), under());
+      state.lastDisplay = state.prompt.value;
+    }
     if (nativeLang && nativeLang.value &&
         [...state.lang.options].some(o => o.value === nativeLang.value)) {
       state.lang.value = nativeLang.value;
