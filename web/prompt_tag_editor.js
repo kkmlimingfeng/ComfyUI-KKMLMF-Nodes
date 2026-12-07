@@ -86,8 +86,12 @@ const STYLE = `
   border:1px solid var(--border-color,#555); border-radius:3px; }
 .pte-pop button { background:var(--comfy-input-bg,#333); color:var(--input-text,#ddd);
   border:1px solid var(--border-color,#555); border-radius:3px; cursor:pointer; }
-.pte-status { font-size:11px; opacity:.6; margin-top:5px; min-height:14px; }
-.pte-hint { font-size:11px; opacity:.5; margin-top:3px; }
+/* Status line stays single-line: wrapping would overflow past the node's
+   fixed height. Long messages truncate with an ellipsis instead. */
+.pte-status { font-size:11px; opacity:.6; margin-top:5px; min-height:14px;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pte-hint { font-size:11px; opacity:.5; margin-top:3px;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 /* ---- fold / collapse ---- */
 .pte-fold { flex:none; width:20px; background:none; border:none; cursor:pointer;
   color:var(--fg-color,#ccc); padding:0; font-size:15px; line-height:1; text-align:center; }
