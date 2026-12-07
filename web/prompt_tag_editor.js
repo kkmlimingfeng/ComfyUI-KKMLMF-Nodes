@@ -16,9 +16,9 @@ const STYLE = `
    checkbox stays in the DOM for the JS wiring but is not rendered. */
 .pte-auto { display:inline-flex; align-items:center; font-size:12px; cursor:pointer;
   user-select:none; -webkit-user-select:none; white-space:nowrap;
-  padding:2px 8px; border:1px solid var(--border-color,#666); border-radius:4px;
-  background:var(--comfy-input-bg,#303030); color:var(--input-text,#ccc); opacity:.55; }
-.pte-auto:hover { filter:brightness(1.2); opacity:.8; }
+  padding:2px 8px; border:1px solid #d8d89a; border-radius:4px;
+  background:rgb(255,255,175); color:#5c5c46; }
+.pte-auto:hover { filter:brightness(1.06); }
 .pte-auto:has(input:checked) { opacity:1; background:rgb(5,216,255); color:#1a1a1a;
   border-color:#05b0d6; font-weight:600; }
 .pte-auto:has(input:checked):hover { filter:none; }
@@ -110,8 +110,8 @@ const STYLE = `
 .pte-group-chip.pte-g-dragging { opacity:.45; }
 .pte-group-chip.pte-g-ins { outline:2px solid #4a9eff; outline-offset:1px; }
 .pte-group-chip { display:inline-flex; align-items:center; gap:4px; padding:1px 7px;
-  border:1px solid var(--border-color,#666); border-radius:4px;
-  background:var(--comfy-input-bg,#303030); color:var(--input-text,#ddd);
+  border:1px solid #d8d88c; border-radius:4px;
+  background:rgb(255,255,200); color:#333;
   cursor:pointer; font-size:12px; min-height:20px; user-select:none; }
 .pte-group-chip:hover { filter:brightness(1.25); }
 .pte-group-chip.pte-off { opacity:.45; text-decoration:line-through; }
