@@ -872,9 +872,9 @@ function build(node, opts = {}) {
         <button class="pte-fold" data-fold="prompt" type="button" title="折叠 / 展开">▾</button>
         <div class="pte-label">原始提示词</div>
         <label class="pte-auto" title="开启后，提示词中的所有下划线会替换成空格（取消勾选不会还原）">
-          <input type="checkbox" class="pte-under-check">下划线转空格</label>
+          <input type="checkbox" class="pte-under-check" checked>下划线转空格</label>
         <label class="pte-auto pte-fmt-wrap" title="开启后，编辑标签会自动重排逗号和空格；取消勾选后保持当前排版（不会还原之前的格式）">
-          <input type="checkbox" class="pte-fmt-check" checked>自动调换行</label>
+          <input type="checkbox" class="pte-fmt-check">自动调换行</label>
         <select class="pte-ds-select" style="display:none" title="联想数据集（输入时匹配的词库）"></select>
       </div>
       <textarea class="pte-textarea" rows="3" placeholder="1girl, long hair, blue eyes, white dress..."></textarea>
@@ -1767,10 +1767,14 @@ function build(node, opts = {}) {
   // texts is replaced by a space right away (and anything typed later too).
   // Unchecking does NOT restore the underscores — what's shown is what stays.
   const underCheck = state.underCheck;
+  // Default ON for new nodes; the choice persists via node.properties.
+  underCheck.checked = node.properties?.pte_under ?? true;
   const applyUnderscore = (text) =>
     (underCheck?.checked ? String(text).replace(/_/g, " ") : String(text));
   state.applyUnderscore = applyUnderscore;
   underCheck?.addEventListener("change", () => {
+    node.properties = node.properties || {};
+    node.properties.pte_under = underCheck.checked;
     if (underCheck.checked) {
       const t = state.prompt.value.replace(/_/g, " ");
       setPromptText(t);
@@ -1785,7 +1789,7 @@ function build(node, opts = {}) {
   // Persisted via node.properties so the choice survives workflow save/load.
   const fmtCheck = state.fmtCheck;
   if (fmtCheck) {
-    fmtCheck.checked = node.properties?.pte_auto_format !== false;
+    fmtCheck.checked = node.properties?.pte_auto_format === true;
     fmtCheck.addEventListener("change", () => {
       node.properties = node.properties || {};
       node.properties.pte_auto_format = fmtCheck.checked;
@@ -1797,9 +1801,9 @@ function build(node, opts = {}) {
   }
 
   // ---- extra separators: "." and "，。"(persisted via node.properties) -----
-  const wireSep = (check, key) => {
+  const wireSep = (check, key, def = false) => {
     if (!check) return;
-    check.checked = node.properties?.[key] === true;
+    check.checked = node.properties?.[key] ?? def;
     check.addEventListener("change", () => {
       node.properties = node.properties || {};
       node.properties[key] = check.checked;
@@ -1809,7 +1813,7 @@ function build(node, opts = {}) {
       scheduleAuto(900);
     });
   };
-  wireSep(state.sepDot, "pte_sep_dot");
+  wireSep(state.sepDot, "pte_sep_dot", true);
   wireSep(state.sepCn, "pte_sep_cn");
 
   // ---- fold / collapse ------------------------------------------------------
@@ -1975,9 +1979,10 @@ function build(node, opts = {}) {
     origConfigure?.apply(this, arguments);
     // nodeCreated ran before the workflow's properties were applied, so
     // restore the toggles here.
-    if (fmtCheck) fmtCheck.checked = this.properties?.pte_auto_format !== false;
-    if (state.sepDot) state.sepDot.checked = this.properties?.pte_sep_dot === true;
+    if (fmtCheck) fmtCheck.checked = this.properties?.pte_auto_format === true;
+    if (state.sepDot) state.sepDot.checked = this.properties?.pte_sep_dot ?? true;
     if (state.sepCn) state.sepCn.checked = this.properties?.pte_sep_cn === true;
+    if (underCheck) underCheck.checked = this.properties?.pte_under ?? true;
     applyFolds();
     resyncFromNative();
     state.applyDataset?.();
