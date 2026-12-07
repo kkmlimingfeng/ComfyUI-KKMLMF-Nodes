@@ -1317,6 +1317,7 @@ function build(node, opts = {}) {
   };
   state.fitNodeSize = fitNodeSize;
 
+  let fitPending = false;
   const ro = new ResizeObserver(() => {
     if (fitPending) return;
     fitPending = true;
@@ -1535,6 +1536,22 @@ function build(node, opts = {}) {
     }
   };
 
+  // Push values to the hidden native widgets. On the new Vue-based frontend
+  // assigning .value fires the widget callback SYNCHRONOUSLY, so every push
+  // must be flagged — otherwise our callback renders again, pushes again…
+  // → "Maximum call stack size exceeded".
+  let pushingNative = false;
+  const pushNative = () => {
+    pushingNative = true;
+    try {
+      if (nativePrompt) nativePrompt.value = serialize(activeTags(), under());
+      if (nativeTranslated) nativeTranslated.value = serializeTranslations(state.tags, effDisabled);
+      if (nativeState) nativeState.value = tagsStateJson();
+    } finally {
+      pushingNative = false;
+    }
+  };
+
   state.syncText = () => {
     const base = serialize(activeTags(), under());
     if (autoFormat()) {
@@ -1542,9 +1559,7 @@ function build(node, opts = {}) {
       if (state.prompt.value !== text) setDisplay(text);
       state.lastDisplay = state.prompt.value;
     }
-    if (nativePrompt) nativePrompt.value = base;
-    if (nativeTranslated) nativeTranslated.value = serializeTranslations(state.tags, effDisabled);
-    if (nativeState) nativeState.value = tagsStateJson();
+    pushNative();
   };
 
   // Rebuild tags from textarea text. Disabled tags are no longer part of
@@ -1667,9 +1682,7 @@ function build(node, opts = {}) {
       // Keep the textarea exactly as typed; only push values to hidden
       // widgets (the prompt widget gets the canonical serialized text so
       // save/load stays consistent even with a trailing comma mid-typing).
-      if (nativePrompt) nativePrompt.value = serialize(activeTags(), under());
-      if (nativeTranslated) nativeTranslated.value = serializeTranslations(state.tags, effDisabled);
-      if (nativeState) nativeState.value = tagsStateJson();
+      pushNative();
     } else {
       state.syncText();
     }
@@ -1884,12 +1897,17 @@ function build(node, opts = {}) {
   // External value changes (e.g. workflow load) → resync the editor.
   if (nativePrompt) {
     nativePrompt.callback = (v) => {
+      if (pushingNative) return; // synchronous echo of our own push
       let text = applyUnderscore(String(v ?? ""));
       // Assigning the native widget's value echoes back through this
       // callback. Ignore echoes describing the tags we already have (e.g.
       // the canonical text pushed while typing), otherwise the rewrite
-      // would eat spaces/trailing commas mid-edit.
-      if (serialize(parsePrompt(text, sepOpts()), under()) === serialize(activeTags(), under())) return;
+      // would eat spaces/trailing commas mid-edit. Group-boundary newlines
+      // are flattened out: fresh parses carry no group metadata, so the
+      // serialized forms differ by those newlines only.
+      const flat = (s) => String(s).replace(/\n/g, " ");
+      if (flat(serialize(parsePrompt(text, sepOpts()), under())) ===
+          flat(serialize(activeTags(), under()))) return;
       state.suppressInput = true;
       setPromptText(text);
       state.suppressInput = false;
