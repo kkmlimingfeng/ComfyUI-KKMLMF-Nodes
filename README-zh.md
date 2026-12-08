@@ -53,7 +53,7 @@ ComfyUI 交互式提示词/标签编辑节点，可选本地翻译功能，由�
 
 ## 安装
 
-### 通过 ComfyUI-Manager（推荐）
+### 通过 ComfyUI-Manager（不推荐，因为审核过不去）
 
 自定义节点管理器 → 搜索 **KKMLMF** 或 **Prompt Tag Editor** → 安装。
 
