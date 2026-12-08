@@ -61,7 +61,7 @@ Built on the modern `comfy_api.latest` / `ComfyExtension` (V3) node API — requ
 
 ## Install
 
-### Via ComfyUI-Manager (recommended)
+### Via ComfyUI-Manager (Not recommended because it has been reviewed and cannot be approved)
 
 Custom Nodes Manager → search **KKMLMF** or **Prompt Tag Editor** → Install.
 
