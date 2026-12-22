@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-prompt-tag-editor"
-description = "请到kkmlimingfeng/ComfyUI-KKMLMF-Nodes下载最新1.7版本。 A simple, easy-to-use prompt tag editor: edit tags as chips (weight, reorder, disable, groups), offline CSV lookup or GGUF translation, with a Plus variant that suggests tags while typing. Also includes Load Image From Path and a Multi Reroute node. 中文：请到kkmlimingfeng/ComfyUI-KKMLMF-Nodes下载最新1.7版本。这是一个简单易用的提示词标签编辑工具：像标签块一样编辑提示词（改权重、排序、停用、分组），支持词库直译或本地 GGUF 翻译，Plus 版输入时自动联想标签；附带按路径加载图片和多路重路由节点。"
+description = "请到kkmlimingfeng/ComfyUI-KKMLMF-Nodes下载最新1.7版本。 Please download the latest version 1.7 from kkmlimingfeng/ComfyUI-KKMLMF-Nodes. A simple, easy-to-use prompt tag editor: edit tags as chips (weight, reorder, disable, groups), offline CSV lookup or GGUF translation, with a Plus variant that suggests tags while typing. Also includes Load Image From Path and a Multi Reroute node. 这是一个简单易用的提示词标签编辑工具：像标签块一样编辑提示词（改权重、排序、停用、分组），支持词库直译或本地 GGUF 翻译，Plus 版输入时自动联想标签；附带按路径加载图片和多路重路由节点。"
 version = "1.7.0"
 license = { file = "LICENSE" }
 dependencies = []

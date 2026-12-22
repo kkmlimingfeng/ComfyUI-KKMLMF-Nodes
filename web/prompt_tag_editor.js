@@ -621,10 +621,13 @@ function createTag(node, tag, index, translated) {
   const weightInput = pop.querySelector("input");
   if (weightInput) {
     weightInput.value = Number(tag.weight).toFixed(2);
-    // Only sync text here (no rebuild): rebuilding would destroy the popup DOM
-    // under the pointer and close it while the spinner arrows are clicked.
+    // Update the text in place (no tag/DOM rebuild): rebuilding would destroy
+    // the popup DOM under the pointer and close it while typing a weight.
     weightInput.addEventListener("input", e => {
       tag.weight = Number(e.target.value) || 1;
+      // autoFormat off: update the matching slice in the current text without
+      // rebuilding the tag DOM (the popup must stay open while typing).
+      node.__pte.syncDisabledToText?.();
       node.__pte.syncText();
     });
   }
@@ -1535,7 +1538,19 @@ function build(node, opts = {}) {
   state.syncDisabledToText = (removedTag) => { // removedTag: handled by drop
     if (autoFormat()) return; // format on: syncText rewrites canonically
     const text = String(state.prompt.value ?? "");
-    if (!text.trim()) return;
+    if (!text.trim()) {
+      // All tags may have been disabled/hidden, which emptied the box. When
+      // one is enabled again there is no text slice to re-insert surgically,
+      // so rebuild from the currently active tags instead of leaving the box
+      // empty (an empty box + active tags would let the next keystroke
+      // replace the whole tag list).
+      const rebuilt = serialize(activeTags(), under());
+      if (rebuilt) {
+        setPromptText(rebuilt);
+        state.lastDisplay = rebuilt;
+      }
+      return;
+    }
 
     // 1) Split the text into as-typed slices + the raw separator after each.
     // The split set is FIXED (not sepOpts()): the text may contain separators
@@ -1584,6 +1599,17 @@ function build(node, opts = {}) {
     };
     const consumed = new Array(parts.length).fill(false);
     const outSlice = new Map(); // tag -> {slice, sepAfter} | null = insert
+    const disp = (s) => (under() ? String(s || "").replace(/_/g, " ") : String(s || ""));
+    // Keep a matched slice's weight in sync with the tag object. The popup
+    // weight editor changes tag.weight without touching the text slice, so
+    // without this the string box keeps showing the old "(tag:1.20)".
+    const withWeight = (slice, t) => {
+      const w = Number(t.weight) || 1;
+      const parsedSlice = parseTag(slice);
+      if (Math.abs(w - (Number(parsedSlice.weight) || 1)) < 1e-6) return slice;
+      const inner = disp(String(parsedSlice.text || "")).trim() || slice;
+      return Math.abs(w - 1) >= 1e-6 ? `(${inner}:${fmtWeight(w)})` : inner;
+    };
     for (const t of state.tags) {
       if (effDisabled(t)) continue;
       let hit = -1;
@@ -1592,7 +1618,10 @@ function build(node, opts = {}) {
       }
       if (hit >= 0) {
         consumed[hit] = true;
-        outSlice.set(t, { slice: parts[hit].slice, sepAfter: parts[hit].sepAfter });
+        outSlice.set(t, {
+          slice: withWeight(parts[hit].slice, t),
+          sepAfter: parts[hit].sepAfter,
+        });
       } else {
         outSlice.set(t, null);
       }
@@ -1602,7 +1631,6 @@ function build(node, opts = {}) {
     // their as-typed trailing separators (so the user's spacing survives);
     // re-inserted tags join with ", ". Unclaimed leftovers (corrupt or
     // deleted tags) fall out naturally.
-    const disp = (s) => (under() ? String(s || "").replace(/_/g, " ") : String(s || ""));
     let out = "";
     let first = true;
     let lastGroup = null;
@@ -1621,12 +1649,7 @@ function build(node, opts = {}) {
         // Re-inserted slice: reflect the CURRENT weight (the stored slice may
         // predate a popup weight change that never reached the text). Keep
         // the stored form when its own weight already matches the tag.
-        const w = Number(t.weight) || 1;
-        const parsedSlice = parseTag(slice);
-        if (Math.abs(w - (Number(parsedSlice.weight) || 1)) >= 1e-6) {
-          const inner = disp(String(parsedSlice.text || "")).trim() || slice;
-          slice = Math.abs(w - 1) >= 1e-6 ? `(${inner}:${fmtWeight(w)})` : inner;
-        }
+        slice = withWeight(slice, t);
         sepAfter = ", ";
       }
       // Group boundary: break the line before a new group block unless the
@@ -1677,6 +1700,13 @@ function build(node, opts = {}) {
 
   state.syncText = () => {
     const base = serialize(activeTags(), under());
+    // Safety net for the all-hidden → re-enable case: if the box is empty
+    // while tags are active, restore the canonical text. Otherwise typing in
+    // the empty box would be parsed as a fresh list and wipe the tags.
+    if (!state.prompt.value.trim() && base) {
+      setDisplay(base);
+      state.lastDisplay = base;
+    }
     if (autoFormat()) {
       const text = base + trailingSeparator(state.prompt.value, sepOpts());
       if (state.prompt.value !== text) setDisplay(text);
